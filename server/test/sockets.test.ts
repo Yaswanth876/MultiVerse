@@ -61,7 +61,7 @@ test("room membership, host controls, persistence and late joins", { timeout: 30
   guest.emit("join-room", { roomId, clientId: crypto.randomUUID() });
   assert.equal(await joined, 2);
 
-  for (const event of ["player-play", "player-pause", "player-seek"] as const) {
+  for (const event of ["player-play", "player-pause", "player-seek", "player-sync"] as const) {
     const denied = new Promise<string>((resolve) => guest.once("room-error", error => resolve(error.code)));
     guest.emit(event, { currentTime: 10 });
     assert.equal(await denied, "NOT_HOST");
@@ -70,6 +70,9 @@ test("room membership, host controls, persistence and late joins", { timeout: 30
   const invalid = new Promise<string>((resolve) => host.once("room-error", error => resolve(error.code)));
   host.emit("player-play", { currentTime: -1 });
   assert.equal(await invalid, "INVALID_PAYLOAD");
+  const invalidSync = new Promise<string>((resolve) => host.once("room-error", error => resolve(error.code)));
+  host.emit("player-sync", { currentTime: -1 });
+  assert.equal(await invalidSync, "INVALID_PAYLOAD");
 
   let echoed = false;
   host.on("player-play", () => { echoed = true; });
@@ -82,6 +85,12 @@ test("room membership, host controls, persistence and late joins", { timeout: 30
   const { playback } = await getRoom(roomId);
   assert.equal(playback.isPlaying, true);
   assert.equal(playback.currentTime, 12);
+
+  const playbackBeforeSync = (await getRoom(roomId)).playback;
+  const synced = new Promise<number>((resolve) => guest.once("player-sync", value => resolve(value.currentTime)));
+  host.emit("player-sync", { currentTime: 30 });
+  assert.equal(await synced, 30);
+  assert.deepEqual((await getRoom(roomId)).playback, playbackBeforeSync);
 
   const late = connect();
   const state = new Promise<RoomStatePayload>((resolve) => {

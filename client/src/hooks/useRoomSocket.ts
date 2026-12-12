@@ -8,8 +8,11 @@ import type {
   RoomStatePayload,
   ServerToClientEvents,
 } from "@shared/events";
+import { shouldCorrectDrift } from "@shared/types";
 
 const SOCKET_URL = (import.meta.env.VITE_SOCKET_URL ?? "").replace(/\/$/, "");
+const PLAYER_SYNC_INTERVAL_MS = 5000;
+const DRIFT_THRESHOLD_SECONDS = 0.5;
 
 type RoomSocket = Socket<ServerToClientEvents, ClientToServerEvents>;
 
@@ -160,6 +163,18 @@ export function useRoomSocket({
       }
     };
 
+    const handlePlayerSync = (payload: PlayerTimePayload): void => {
+      const video = videoRef.current;
+      if (
+        !hasJoinedRef.current ||
+        !video ||
+        !shouldCorrectDrift(video.currentTime, payload.currentTime, DRIFT_THRESHOLD_SECONDS)
+      ) {
+        return;
+      }
+      applyRemotePlayback(payload.currentTime, null);
+    };
+
     const handleViewerCount = (payload: { count: number }): void => {
       setViewerCount(payload.count);
     };
@@ -175,6 +190,7 @@ export function useRoomSocket({
     socket.on("player-play", handlePlayerPlay);
     socket.on("player-pause", handlePlayerPause);
     socket.on("player-seek", handlePlayerSeek);
+    socket.on("player-sync", handlePlayerSync);
     socket.on("viewer-count", handleViewerCount);
     socket.on("room-error", handleRoomError);
 
@@ -190,6 +206,7 @@ export function useRoomSocket({
       socket.off("player-play", handlePlayerPlay);
       socket.off("player-pause", handlePlayerPause);
       socket.off("player-seek", handlePlayerSeek);
+      socket.off("player-sync", handlePlayerSync);
       socket.off("viewer-count", handleViewerCount);
       socket.off("room-error", handleRoomError);
       socket.disconnect();
@@ -197,9 +214,24 @@ export function useRoomSocket({
     };
   }, [roomId, clientId, applyRemotePlayback, syncVideoToState]);
 
+  useEffect(() => {
+    if (!connected || !isHost || !roomState?.isPlaying) return;
+
+    const interval = window.setInterval(() => {
+      const video = videoRef.current;
+      if (!video || video.paused || !Number.isFinite(video.currentTime)) return;
+      socketRef.current?.emit("player-sync", { currentTime: video.currentTime });
+    }, PLAYER_SYNC_INTERVAL_MS);
+
+    return () => window.clearInterval(interval);
+  }, [connected, isHost, roomState?.isPlaying, videoRef]);
+
   const emitPlay = useCallback(
     (currentTime: number): void => {
       if (!isHost || isRemoteUpdateRef.current) return;
+      setRoomState((prev) =>
+        prev ? { ...prev, isPlaying: true, currentTime, serverTime: Date.now() } : prev,
+      );
       socketRef.current?.emit("player-play", { currentTime });
     },
     [isHost],
@@ -208,6 +240,9 @@ export function useRoomSocket({
   const emitPause = useCallback(
     (currentTime: number): void => {
       if (!isHost || isRemoteUpdateRef.current) return;
+      setRoomState((prev) =>
+        prev ? { ...prev, isPlaying: false, currentTime, serverTime: Date.now() } : prev,
+      );
       socketRef.current?.emit("player-pause", { currentTime });
     },
     [isHost],
@@ -216,6 +251,9 @@ export function useRoomSocket({
   const emitSeek = useCallback(
     (currentTime: number): void => {
       if (!isHost || isRemoteUpdateRef.current) return;
+      setRoomState((prev) =>
+        prev ? { ...prev, currentTime, serverTime: Date.now() } : prev,
+      );
       socketRef.current?.emit("player-seek", { currentTime });
     },
     [isHost],

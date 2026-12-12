@@ -76,6 +76,16 @@ export function createRoomSocket(origin: string): RoomServer {
     register("player-play");
     register("player-pause");
     register("player-seek");
+    socket.on("player-sync", (payload) => enqueue(async () => {
+      const parsed = playerTimeSchema.safeParse(payload);
+      if (!parsed.success) return invalidPayload();
+      const { member } = socket.data;
+      if (!member?.isHost) {
+        socket.emit("room-error", { code: "NOT_HOST", message: "Only the host controls playback" });
+        return;
+      }
+      socket.to(member.roomId).emit("player-sync", parsed.data);
+    }));
     socket.on("disconnect", () => {
       const { member } = socket.data;
       if (member) announceCount(member.roomId);

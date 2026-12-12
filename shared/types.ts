@@ -21,3 +21,7 @@ export interface CreateRoomResponse {
 export function computeCurrentTime(p: PlaybackState, now: number = Date.now()): number {
   return p.isPlaying ? p.currentTime + (now - p.updatedAt) / 1000 : p.currentTime;
 }
+
+export function shouldCorrectDrift(local: number, host: number, threshold: number): boolean {
+  return Math.abs(local - host) > threshold;
+}
