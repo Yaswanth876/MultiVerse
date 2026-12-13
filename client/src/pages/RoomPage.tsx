@@ -3,9 +3,11 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import type { RoomDTO } from "@shared/types";
 import { Brand, Icon } from "../components/Brand";
 import { EndPartyModal } from "../components/EndPartyModal";
+import { FullscreenButton } from "../components/FullscreenButton";
 import { NicknameModal } from "../components/NicknameModal";
 import { VideoUpload } from "../components/VideoUpload";
 import { ViewersPanel } from "../components/ViewersPanel";
+import { useFullscreen } from "../hooks/useFullscreen";
 import { useRoomSocket } from "../hooks/useRoomSocket";
 import { ApiError, getRoom, getVideoUrl } from "../lib/api";
 import { getClientId } from "../lib/clientId";
@@ -16,6 +18,7 @@ export function RoomPage(): ReactElement {
   const { roomId = "" } = useParams<{ roomId: string }>();
   const clientId = useMemo(() => getClientId(), []);
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const playerWrapperRef = useRef<HTMLElement | null>(null);
 
   const [nickname, setNickname] = useState<string | null>(() => getStoredNickname());
   const [editingNickname, setEditingNickname] = useState(false);
@@ -84,6 +87,19 @@ export function RoomPage(): ReactElement {
 
   const hasVideo = Boolean(room?.hasVideo || roomState?.hasVideo);
   const videoSrc = hasVideo ? `${getVideoUrl(roomId)}?v=${videoVersion}` : undefined;
+  const modalOpen = !nickname || editingNickname || confirmEndOpen;
+
+  const {
+    isFullscreen,
+    controlsVisible,
+    fullscreenError,
+    toggleFullscreen,
+    notifyActivity,
+  } = useFullscreen({
+    wrapperRef: playerWrapperRef,
+    videoRef,
+    disabled: modalOpen || !hasVideo,
+  });
 
   async function handleCopyLink(): Promise<void> {
     await navigator.clipboard.writeText(window.location.href);
@@ -223,7 +239,17 @@ export function RoomPage(): ReactElement {
 
         <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_280px]">
           <div className="contents lg:block lg:space-y-5">
-            <section className="panel relative min-w-0">
+            <section
+              ref={playerWrapperRef}
+              onPointerMove={notifyActivity}
+              onTouchStart={notifyActivity}
+              onDoubleClick={(event) => {
+                if (!hasVideo) return;
+                if (event.target instanceof Element && event.target.closest("button")) return;
+                void toggleFullscreen();
+              }}
+              className={`panel relative min-w-0 ${isFullscreen ? "flex h-full w-full items-center justify-center rounded-none border-0 bg-bg" : ""}`}
+            >
               {hasVideo ? (
                 <>
                   <video
@@ -236,7 +262,7 @@ export function RoomPage(): ReactElement {
                     onPlay={handleVideoPlay}
                     onPause={handleVideoPause}
                     onSeeked={handleVideoSeeked}
-                    className="aspect-video w-full rounded-xl"
+                    className={isFullscreen ? "max-h-full w-full" : "aspect-video w-full rounded-xl"}
                   />
                   {!hasJoined && (
                     <div className="absolute inset-0 z-10 grid place-items-center rounded-xl bg-bg/80">
@@ -249,6 +275,26 @@ export function RoomPage(): ReactElement {
                       </button>
                     </div>
                   )}
+                  {isFullscreen && reconnecting && (
+                    <div
+                      role="status"
+                      aria-live="polite"
+                      className="absolute top-3 left-1/2 z-20 -translate-x-1/2 rounded-xl border border-accent-strong/50 bg-surface/90 px-4 py-2 text-sm text-ink backdrop-blur-sm"
+                    >
+                      Reconnecting…
+                    </div>
+                  )}
+                  {isFullscreen && (
+                    <div className="pointer-events-none absolute top-3 left-3 z-20 inline-flex items-center gap-1.5 rounded-full border border-line bg-surface/85 px-3 py-1.5 text-xs font-medium text-ink backdrop-blur-sm">
+                      <Icon name="people" />
+                      <span>{viewerCount} {viewerCount === 1 ? "viewer" : "viewers"}</span>
+                    </div>
+                  )}
+                  <FullscreenButton
+                    isFullscreen={isFullscreen}
+                    visible={controlsVisible}
+                    onClick={() => void toggleFullscreen()}
+                  />
                 </>
               ) : (
                 <div className="grid aspect-video min-h-56 w-full place-items-center p-4 text-center">
@@ -266,6 +312,8 @@ export function RoomPage(): ReactElement {
                 </div>
               )}
             </section>
+
+            {fullscreenError && <p role="alert" className="notice">{fullscreenError}</p>}
 
             {!isHost && hasVideo && (
               <p className="text-sm text-muted">The host controls playback.</p>
