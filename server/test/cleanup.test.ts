@@ -101,7 +101,7 @@ test("strict age boundaries, abort before expiry, storage before document, and r
   assert.equal(storage.abortMultipartUpload.mock.callCount(), 2);
 });
 
-test("missing objects and already aborted uploads are safe, other failures retain references for retry", async t => {
+test("storage errors allow expiry but active rooms retain failed uploads for retry", async t => {
   const storage = mockStorage(t);
   const overdue = await Room.create({ ...room(3 * day), videoKey: "denied" });
   const active = await Room.create({ ...room(0), pendingUpload: pending(2 * day) });
@@ -117,11 +117,11 @@ test("missing objects and already aborted uploads are safe, other failures retai
   const shorter = { ...settings, ROOM_TTL_DAYS: 2 };
   const first = await runCleanup(shorter, storage);
   assert.equal(first.failed, 2);
-  assert.equal(first.roomsDeleted, 1);
-  assert.equal((await Room.findById(overdue._id).lean())?.videoKey, "denied");
+  assert.equal(first.roomsDeleted, 2);
+  assert.equal(await Room.findById(overdue._id), null);
   assert.ok((await Room.findById(active._id).lean())?.pendingUpload);
   const second = await runCleanup(shorter, mockStorage(t));
-  assert.deepEqual(second, { ...empty, roomsDeleted: 1, videosRemoved: 1, uploadsCleared: 1 });
+  assert.deepEqual(second, { ...empty, uploadsCleared: 1 });
 });
 
 test("local cleanup removes legacy files, tolerates missing files and rejects paths outside UPLOAD_DIR", async t => {
@@ -134,10 +134,10 @@ test("local cleanup removes legacy files, tolerates missing files and rejects pa
   const unsafe = await Room.create({ ...room(8 * day), videoPath: join(root, "..", "outside.mp4") });
   const counts = await runCleanup({ ...settings, STORAGE_DRIVER: "local", UPLOAD_DIR: root },
     new LocalStorageProvider(root));
-  assert.equal(counts.roomsDeleted, 2);
+  assert.equal(counts.roomsDeleted, 3);
   assert.equal(counts.failed, 1);
   await assert.rejects(stat(videoPath), { code: "ENOENT" });
-  assert.ok(await Room.exists({ _id: unsafe._id }));
+  assert.equal(await Room.findById(unsafe._id), null);
 });
 
 test("cleanup skips a finishing upload and never removes a concurrent replacement", async t => {

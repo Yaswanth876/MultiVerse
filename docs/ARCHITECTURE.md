@@ -37,3 +37,46 @@ Invalid or out-of-bounds range -> 416. Parsing lives in services/range.ts (pure,
 - Local-disk uploads: needs a persistent disk on the host.
 - Single server instance: Socket.io rooms are in-process memory.
   Scaling out requires the Socket.io Redis adapter.
+
+## Socket events
+
+The typed contract and ingress schemas live in `shared/events.ts`.
+
+| Event | Direction | Payload and behavior |
+| --- | --- | --- |
+| `join-room` | Client to server | `{ roomId, clientId, nickname? }` joins one room per connection. |
+| `room-state` | Server to member | Playback snapshot, server time, video availability and the member's role. |
+| `player-play`, `player-pause`, `player-seek`, `player-sync` | Host via server to others | `{ currentTime }` in seconds. Heartbeats skip persistence. |
+| `video-updated` | Server to room | `{ hasVideo, version }` signals a new video. |
+| `update-nickname` | Member to server | `{ nickname }` shares the per-socket playback limit of ten events per second. |
+| `viewers` | Server to room | `{ viewers: [{ viewerId, nickname, isHost }] }` is a full snapshot. |
+| `viewer-count` | Server to room | `{ count }` matches the snapshot size. |
+| `end-party` | Host to server | No arguments. |
+| `party-ended` | Server to room | `{ reason: "host-ended" }` precedes disconnection. |
+| `room-error` | Server to sender | `{ code, message }` reports invalid input, missing rooms or forbidden actions. |
+
+## Presence
+
+Each room has an in-memory map keyed by socket ID. Values contain only viewerId,
+nickname and isHost. Each connection gets a fresh random UUID as its viewerId.
+The server keeps client IDs and socket IDs private and compares each member's
+client ID with the current Room.hostId before broadcasting after a join, rename
+or departure. Switching rooms removes the old entry. Empty maps are discarded
+and shutdown clears presence.
+
+Names are trimmed, stripped of control characters and limited to 24 Unicode code
+points after whitespace normalization. Empty names become Guest plus four random
+digits. Exact duplicates get a suffix such as ` (2)` within the same limit.
+
+## Ending a party
+
+The server checks host membership against MongoDB. Guests receive `NOT_HOST`.
+Overlapping host requests share one operation. The server announces
+`party-ended`, clears presence, attempts to abort pending uploads and delete the
+video through storage, deletes the Room document, then disconnects the room.
+Scheduled expiry uses the same deletion function. Missing objects are harmless.
+Other storage errors are logged and can leave an orphaned object, since document
+deletion proceeds. A concurrent replacement is checked before deleting the document.
+
+Once deleted, `GET /api/rooms/:roomId` returns HTTP 404 and a socket join receives
+`room-error` with `ROOM_NOT_FOUND`. Repeated deletion of a missing room is a no-op.

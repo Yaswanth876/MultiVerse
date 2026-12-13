@@ -51,7 +51,7 @@ async function setup(t: TestContext, maxMb = 1024) {
     readRange: t.mock.fn(async () => header),
     deleteObject: t.mock.fn(async (): Promise<void> => {}),
   } satisfies StorageProvider;
-  const sockets = createRoomSocket([origin]);
+  const sockets = createRoomSocket([origin], { STORAGE_DRIVER: "r2", UPLOAD_DIR: "./uploads" }, storage);
   const server = createServer(createApp([origin], { storage, MAX_UPLOAD_MB: maxMb }, sockets));
   sockets.attach(server);
   const clients: Client[] = [];

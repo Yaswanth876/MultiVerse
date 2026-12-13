@@ -4,7 +4,11 @@ import { z } from "zod";
 export const joinRoomSchema = z.object({
   roomId: z.string().min(1),
   clientId: z.string().uuid(),
+  nickname: z.string().optional(),
 });
+
+export const updateNicknameSchema = z.object({ nickname: z.string() });
+export const endPartySchema = z.tuple([]);
 
 export const playerTimeSchema = z.object({
   currentTime: z.number().finite().nonnegative(),
@@ -29,6 +33,16 @@ export interface RoomStatePayload {
   hasVideo: boolean;
 }
 
+export interface Viewer {
+  viewerId: string;
+  nickname: string;
+  isHost: boolean;
+}
+
+export interface ViewersPayload {
+  viewers: Viewer[];
+}
+
 export interface ViewerCountPayload {
   count: number;
 }
@@ -40,6 +54,8 @@ export interface ErrorPayload {
 
 // ---- Event maps (use with typed Socket.io generics) ----
 export interface ClientToServerEvents {
+  "update-nickname": (payload: z.infer<typeof updateNicknameSchema>) => void;
+  "end-party": () => void;
   "join-room": (payload: JoinRoomPayload) => void;
   "player-play": (payload: PlayerTimePayload) => void;
   "player-pause": (payload: PlayerTimePayload) => void;
@@ -48,6 +64,8 @@ export interface ClientToServerEvents {
 }
 
 export interface ServerToClientEvents {
+  "viewers": (payload: ViewersPayload) => void;
+  "party-ended": (payload: { reason: "host-ended" }) => void;
   "room-state": (payload: RoomStatePayload) => void;
   "video-updated": (payload: VideoUpdatedPayload) => void;
   "player-play": (payload: PlayerTimePayload) => void;

@@ -1,6 +1,8 @@
+import { randomUUID } from "node:crypto";
+import { PartyHostError, PartyService, type PartySettings, type Storage } from "../services/party";
 import { Server } from "socket.io";
 import {
-  joinRoomSchema, playerTimeSchema,
+  joinRoomSchema, playerTimeSchema, updateNicknameSchema, endPartySchema,
   type ClientToServerEvents, type ServerToClientEvents, type JoinRoomPayload,
 } from "@shared/events";
 import { roomState, updatePlayback, type PlaybackEvent } from "../services/playback";
@@ -14,7 +16,9 @@ interface RoomSocketData {
 
 export type RoomServer = Server<ClientToServerEvents, ServerToClientEvents, {}, RoomSocketData>;
 
-export function createRoomSocket(origins: readonly string[]): RoomServer {
+export function createRoomSocket(
+  origins: readonly string[], settings: PartySettings, storage: Storage,
+): RoomServer & { party: PartyService } {
   const io: RoomServer = new Server({
     cors: { origin: [...origins] },
     // WebSocket handshakes bypass browser CORS enforcement.
@@ -24,13 +28,11 @@ export function createRoomSocket(origins: readonly string[]): RoomServer {
     },
   });
 
-  function announceCount(roomId: string): void {
-    const count = io.sockets.adapter.rooms.get(roomId)?.size ?? 0;
-    io.to(roomId).emit("viewer-count", { count });
-  }
+  const party = new PartyService(io, settings, storage);
 
   io.on("connection", (socket) => {
     const socketId = socket.id;
+    const viewerId = randomUUID();
     const throttle = new PlaybackThrottle();
     let dropped = 0;
     let nextWarning = 0;
@@ -43,6 +45,10 @@ export function createRoomSocket(origins: readonly string[]): RoomServer {
       pending = pending.then(async () => {
         if (socket.connected) await action();
       }).catch((error: unknown) => {
+        if (error instanceof PartyHostError) {
+          socket.emit("room-error", { code: "NOT_HOST", message: "Only the host can end the party" });
+          return;
+        }
         if (error instanceof RoomNotFoundError) {
           socket.emit("room-error", { code: "ROOM_NOT_FOUND", message: error.message });
           return;
@@ -59,33 +65,60 @@ export function createRoomSocket(origins: readonly string[]): RoomServer {
     socket.on("join-room", (payload) => enqueue(async () => {
       const parsed = joinRoomSchema.safeParse(payload);
       if (!parsed.success) return invalidPayload();
-      const state = await roomState(parsed.data);
+      let state = await roomState(parsed.data);
+      party.checkOpen(parsed.data.roomId);
       if (!socket.connected) return;
       const { roomId } = parsed.data;
       const { member } = socket.data;
       if (member && member.roomId !== roomId) {
         const previous = member.roomId;
         await socket.leave(previous);
-        announceCount(previous);
+        delete socket.data.member;
+        await party.presence.leave(previous, socketId);
+        state = await roomState(parsed.data);
+        if (!socket.connected) return;
+        party.checkOpen(roomId);
       }
       await socket.join(roomId);
-      socket.data.member = { ...parsed.data, isHost: state.isHost };
+      if (!socket.connected) return;
+      socket.data.member = { roomId, clientId: parsed.data.clientId, isHost: state.isHost };
       socket.emit("room-state", state);
-      announceCount(roomId);
+      await party.presence.set(roomId, socketId, viewerId, parsed.data.nickname);
+    }));
+
+    function allow(event: string): boolean {
+      // Drop before queueing so a burst cannot build up behind a slow database write.
+      if (!throttle.take()) {
+        dropped++;
+        const now = performance.now();
+        if (now >= nextWarning) {
+          logger.warn({ socketId, event, dropped }, "Socket events throttled");
+          nextWarning = now + 1000;
+        }
+        return false;
+      }
+      return true;
+    }
+
+    socket.on("update-nickname", payload => {
+      if (!allow("update-nickname")) return;
+      enqueue(async () => {
+        const parsed = updateNicknameSchema.safeParse(payload);
+        const { member } = socket.data;
+        if (!parsed.success || !member) return invalidPayload();
+        party.checkOpen(member.roomId);
+        await party.presence.set(member.roomId, socketId, viewerId, parsed.data.nickname);
+      });
+    });
+
+    socket.on("end-party", (...args) => enqueue(async () => {
+      if (!endPartySchema.safeParse(args).success) return invalidPayload();
+      await party.end(socket.data.member);
     }));
 
     function register(event: PlaybackEvent | "player-sync"): void {
       socket.on(event, (payload) => {
-        // Drop before queueing so a burst cannot build up behind a slow database write.
-        if (!throttle.take()) {
-          dropped++;
-          const now = performance.now();
-          if (now >= nextWarning) {
-            logger.warn({ socketId, event, dropped }, "Playback events throttled");
-            nextWarning = now + 1000;
-          }
-          return;
-        }
+        if (!allow(event)) return;
         enqueue(async () => {
           const parsed = playerTimeSchema.safeParse(payload);
           if (!parsed.success) return invalidPayload();
@@ -107,8 +140,12 @@ export function createRoomSocket(origins: readonly string[]): RoomServer {
     socket.on("disconnect", (reason) => {
       logger.info({ socketId, reason, dropped }, "Socket disconnected");
       const { member } = socket.data;
-      if (member) announceCount(member.roomId);
+      if (member) {
+        void party.presence.leave(member.roomId, socketId).catch(() => {
+          logger.error({ socketId }, "Could not broadcast departure");
+        });
+      }
     });
   });
-  return io;
+  return Object.assign(io, { party });
 }
