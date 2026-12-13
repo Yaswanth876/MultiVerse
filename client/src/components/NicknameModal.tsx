@@ -35,17 +35,17 @@ export function NicknameModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="nickname-modal-title"
-      className="fixed inset-0 z-50 grid place-items-center bg-stone-950/80 px-4 backdrop-blur-sm"
+      className="modal"
     >
       <form
         onSubmit={handleSubmit}
-        className="w-full max-w-sm rounded-2xl border border-stone-800 bg-stone-900 p-6 shadow-2xl"
+        className="panel w-full max-w-md p-6 sm:p-8"
       >
-        <h2 id="nickname-modal-title" className="text-lg font-bold text-stone-100">
+        <h2 id="nickname-modal-title" className="text-2xl">
           {title}
         </h2>
-        <p className="mt-1 text-xs text-stone-400">
-          Shown in the viewers list (1 to {MAX_NICKNAME_LENGTH} characters).
+        <p className="mt-1 text-sm text-muted">
+          Visible to other viewers (1 to {MAX_NICKNAME_LENGTH} characters).
         </p>
 
         <label htmlFor="nickname-input" className="sr-only">
@@ -62,11 +62,11 @@ export function NicknameModal({
             if (error) setError(null);
           }}
           placeholder="Your name"
-          className="mt-4 w-full rounded-xl border border-stone-700 bg-stone-950 px-3.5 py-2.5 text-sm text-stone-100 placeholder:text-stone-500 focus:border-amber-300 focus:outline-none"
+          className="field mt-5 w-full"
         />
 
         {error && (
-          <p role="alert" className="mt-2 text-xs text-red-300">
+          <p role="alert" className="mt-2 text-xs text-ink">
             {error}
           </p>
         )}
@@ -76,14 +76,14 @@ export function NicknameModal({
             <button
               type="button"
               onClick={onCancel}
-              className="cursor-pointer rounded-xl border border-stone-700 bg-stone-800 px-4 py-2 text-xs font-medium text-stone-200 transition hover:bg-stone-700"
+              className="btn"
             >
               Cancel
             </button>
           )}
           <button
             type="submit"
-            className="cursor-pointer rounded-xl bg-amber-300 px-4 py-2 text-xs font-semibold text-stone-950 transition hover:bg-amber-200"
+            className="btn primary"
           >
             {submitLabel}
           </button>

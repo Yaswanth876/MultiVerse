@@ -1,4 +1,5 @@
 import { useState, type ReactElement } from "react";
+import { Icon } from "./Brand";
 import type { Viewer } from "@shared/events";
 
 interface ViewersPanelProps {
@@ -23,41 +24,43 @@ export function ViewersPanel({
   };
 
   return (
-    <aside className="rounded-2xl border border-stone-800 bg-stone-900/70 p-4">
+    <aside className="panel min-w-0 p-5">
       <div className="flex items-center justify-between gap-2">
-        <h2 className="text-sm font-semibold text-stone-100">
-          Viewers ({viewers.length})
+        <h2 className="flex items-center gap-2 text-xl">
+          Viewers <span className="text-base text-muted">{viewers.length}</span>
         </h2>
         <button
           type="button"
           onClick={() => setOpenMobile((prev) => !prev)}
           aria-expanded={openMobile}
-          className="cursor-pointer rounded-lg border border-stone-700 bg-stone-800 px-2.5 py-1 text-xs text-stone-200 transition hover:bg-stone-700 lg:hidden"
+          className="btn lg:hidden"
         >
           {openMobile ? "Hide" : "Show"}
+          <span className={openMobile ? "rotate-180" : ""}><Icon name="down" /></span>
         </button>
       </div>
 
       <ul
         aria-label="Viewers list"
-        className={`mt-3 space-y-2 ${openMobile ? "block" : "hidden"} lg:block`}
+        className={`mt-4 space-y-4 border-t border-line pt-4 ${openMobile ? "block" : "hidden"} lg:block`}
       >
         {viewers.length === 0 ? (
-          <li className="text-xs text-stone-500">No viewers yet</li>
+          <li className="text-xs text-muted">No viewers yet</li>
         ) : (
           viewers.map((viewer) => {
             const you = isCurrentViewer(viewer);
             return (
               <li
                 key={viewer.viewerId}
-                className="flex items-center justify-between gap-2 rounded-xl border border-stone-800/80 bg-stone-950/60 px-3 py-2 text-xs"
+                className="flex items-center gap-3 text-sm"
               >
-                <span className="min-w-0 truncate text-stone-200">
+                <span className="avatar" aria-hidden="true">{Array.from(viewer.nickname)[0]}</span>
+                <span className="min-w-0 truncate">
                   {viewer.nickname}
-                  {you && <span className="ml-1.5 text-stone-400">(you)</span>}
+                  {you && <span className="ml-1.5 text-muted">(you)</span>}
                 </span>
                 {viewer.isHost && (
-                  <span className="shrink-0 rounded-full border border-amber-400/40 bg-amber-300/10 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-amber-300">
+                  <span className="ml-auto shrink-0 rounded-md bg-surface-2 px-2 py-1 text-xs font-medium text-accent-strong">
                     Host
                   </span>
                 )}

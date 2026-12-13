@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactElement } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import type { RoomDTO } from "@shared/types";
+import { Brand, Icon } from "../components/Brand";
 import { EndPartyModal } from "../components/EndPartyModal";
 import { NicknameModal } from "../components/NicknameModal";
 import { VideoUpload } from "../components/VideoUpload";
@@ -67,9 +68,9 @@ export function RoomPage(): ReactElement {
       .catch((err) => {
         if (!active) return;
         if (err instanceof ApiError && err.status === 404) {
-          setLoadError("Room not found.");
+          setLoadError("Universe not found.");
         } else {
-          setLoadError(err instanceof Error ? err.message : "Failed to load room.");
+          setLoadError(err instanceof Error ? err.message.replace(/\broom\b/gi, "universe") : "Could not load this universe.");
         }
       })
       .finally(() => {
@@ -125,53 +126,26 @@ export function RoomPage(): ReactElement {
   }
 
   if (loading) {
-    return (
-      <main className="grid min-h-dvh place-items-center bg-stone-950 px-6 text-stone-300">
-        <p>Loading room...</p>
-      </main>
-    );
+    return <main className="grid min-h-dvh place-items-center text-muted" role="status">Loading universe…</main>;
   }
 
-  if (loadError) {
+  if (loadError || partyEnded) {
     return (
-      <main className="grid min-h-dvh place-items-center bg-stone-950 px-6 text-stone-100">
-        <div className="max-w-md rounded-2xl border border-stone-800 bg-stone-900/70 p-8 text-center">
-          <h1 className="text-2xl font-bold text-stone-100">{loadError}</h1>
-          <p className="mt-2 text-sm text-stone-400">
-            Check the link or create a new Watch Party room.
+      <main className="grid min-h-dvh place-items-center px-6">
+        <div className="panel max-w-md p-8">
+          <Brand />
+          <h1 className="mt-8 text-3xl">{loadError || "The host collapsed this universe"}</h1>
+          <p className="mt-3 text-muted">
+            {loadError ? "Check the link or create a new universe." : "This universe and its video are no longer available."}
           </p>
-          <Link
-            to="/"
-            className="mt-6 inline-block rounded-xl bg-amber-300 px-5 py-2.5 text-sm font-semibold text-stone-950 transition hover:bg-amber-200"
-          >
-            Back to Home
-          </Link>
-        </div>
-      </main>
-    );
-  }
-
-  if (partyEnded) {
-    return (
-      <main className="grid min-h-dvh place-items-center bg-stone-950 px-6 text-stone-100">
-        <div className="max-w-md rounded-2xl border border-stone-800 bg-stone-900/70 p-8 text-center shadow-2xl">
-          <h1 className="text-2xl font-bold text-stone-100">The host ended this party</h1>
-          <p className="mt-2 text-sm text-stone-400">
-            This room and its video are no longer available.
-          </p>
-          <Link
-            to="/"
-            className="mt-6 inline-block rounded-xl bg-amber-300 px-5 py-2.5 text-sm font-semibold text-stone-950 transition hover:bg-amber-200"
-          >
-            Back to home
-          </Link>
+          <Link to="/" className="btn primary mt-6">Back to home</Link>
         </div>
       </main>
     );
   }
 
   return (
-    <main className="min-h-dvh bg-stone-950 px-4 py-6 text-stone-100 sm:px-8">
+    <main className="min-h-dvh">
       {!nickname && (
         <NicknameModal
           initialValue={getStoredNickname() ?? ""}
@@ -202,91 +176,54 @@ export function RoomPage(): ReactElement {
         />
       )}
 
-      <div className="mx-auto max-w-6xl space-y-6">
-        <header className="flex flex-wrap items-center justify-between gap-4 border-b border-stone-800 pb-4">
-          <div className="flex flex-wrap items-center gap-3">
-            <Link to="/" className="text-xl font-bold tracking-tight text-stone-100">
-              Watch <span className="text-amber-300">Party</span>
-            </Link>
-            <span className="rounded-full border border-stone-700 bg-stone-900 px-3 py-1 text-xs font-medium text-stone-300">
-              {isHost ? "Host" : "Guest"}
-            </span>
-            <span className="rounded-full border border-stone-800 bg-stone-900 px-3 py-1 text-xs text-stone-300">
-              {viewerCount} {viewerCount === 1 ? "viewer" : "viewers"}
-            </span>
-            <span
-              className={`rounded-full px-2.5 py-1 text-xs ${
-                connected
-                  ? "border border-emerald-700/40 bg-emerald-950/70 text-emerald-300"
-                  : "border border-stone-800 bg-stone-900 text-stone-400"
-              }`}
-            >
-              {connected ? "Connected" : reconnecting ? "Reconnecting..." : "Connecting..."}
+      <header className="border-b border-line">
+        <div className="mx-auto flex h-17 max-w-[1440px] items-center justify-between gap-3 px-4 sm:px-8 lg:px-12">
+          <Link to="/" className="flex shrink-0 rounded"><Brand /></Link>
+          <div className="flex min-w-0 items-center gap-3 text-sm sm:gap-6">
+            <span className="flex shrink-0 items-center gap-2 text-muted">
+              <Icon name="people" />
+              <span>{viewerCount} <span className="max-sm:sr-only">{viewerCount === 1 ? "viewer" : "viewers"}</span></span>
             </span>
             {nickname && (
-              <div className="flex items-center gap-1.5 rounded-full border border-stone-800 bg-stone-900 px-3 py-1 text-xs text-stone-300">
-                <span className="max-w-[140px] truncate">{nickname}</span>
-                <button
-                  type="button"
-                  onClick={() => setEditingNickname(true)}
-                  className="cursor-pointer font-medium text-amber-300 hover:text-amber-200"
-                >
-                  Edit
-                </button>
-              </div>
-            )}
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => void handleCopyLink()}
-              className="cursor-pointer rounded-lg border border-stone-700 bg-stone-900 px-3.5 py-2 text-xs font-medium text-stone-200 transition hover:bg-stone-800"
-            >
-              {copied ? "Copied!" : "Copy room link"}
-            </button>
-            <button
-              type="button"
-              onClick={handleLeave}
-              className="cursor-pointer rounded-lg border border-stone-700 bg-stone-900 px-3.5 py-2 text-xs font-medium text-stone-200 transition hover:bg-stone-800"
-            >
-              Leave
-            </button>
-            {isHost && (
-              <button
-                type="button"
-                onClick={() => setConfirmEndOpen(true)}
-                disabled={endingParty}
-                className="cursor-pointer rounded-lg border border-red-500/40 bg-red-950/60 px-3.5 py-2 text-xs font-semibold text-red-200 transition hover:bg-red-900/70 disabled:cursor-not-allowed disabled:opacity-60"
-              >
-                End party
+              <button type="button" onClick={() => setEditingNickname(true)} aria-label={`Edit nickname, ${nickname}`}
+                className="flex min-h-11 min-w-0 items-center gap-2 rounded-lg hover:text-accent-strong">
+                <span className="avatar max-sm:hidden">{Array.from(nickname)[0]}</span>
+                <span className="max-w-40 truncate">{nickname}</span>
+                <span className="shrink-0 text-accent-strong"><Icon name="edit" /></span>
               </button>
             )}
           </div>
-        </header>
-
-        {reconnecting && (
-          <div
-            role="status"
-            aria-live="polite"
-            className="rounded-xl border border-amber-500/40 bg-amber-950/50 px-4 py-3 text-sm text-amber-200"
-          >
-            Reconnecting...
+        </div>
+      </header>
+      <div className="mx-auto max-w-[1440px] space-y-5 px-4 py-5 sm:px-8 lg:px-12 lg:py-8">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <h1 className="font-display text-2xl">{isHost ? "Host" : "Guest"}</h1>
+            <span className="flex items-center gap-2 border-l border-line pl-3 text-sm text-muted" role="status">
+              <span className={`size-2 rounded-full ${connected ? "bg-accent-strong" : "bg-muted"}`} />
+              {connected ? "Connected" : reconnecting ? "Reconnecting…" : "Connecting…"}
+            </span>
           </div>
-        )}
-
-        {roomError && (
-          <div
-            role="alert"
-            className="rounded-xl border border-red-500/40 bg-red-950/50 px-4 py-3 text-sm text-red-200"
-          >
-            {roomError.message}
+          <div className="flex flex-wrap gap-2 max-sm:w-full max-sm:[&>button]:grow max-sm:[&>button]:px-2">
+            <button type="button" onClick={() => void handleCopyLink()} className="btn">
+              <Icon name="copy" /> {copied ? "Copied!" : "Copy universe link"}
+            </button>
+            <button type="button" onClick={handleLeave} className="btn">
+              <Icon name="leave" /> Leave universe
+            </button>
+            {isHost && (
+              <button type="button" onClick={() => setConfirmEndOpen(true)} disabled={endingParty} className="btn danger">
+                Collapse universe
+              </button>
+            )}
           </div>
-        )}
+        </div>
 
-        <div className="grid gap-6 lg:grid-cols-[1fr_280px] lg:items-start">
-          <div className="space-y-6">
-            <section className="relative overflow-hidden rounded-2xl border border-stone-800 bg-black shadow-2xl">
+        {roomError && <p role="alert" className="notice">{roomError.message.replace(/\broom\b/gi, "universe")}</p>}
+
+        <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_280px]">
+          <div className="contents lg:block lg:space-y-5">
+            <section className="panel relative min-w-0">
               {hasVideo ? (
                 <>
                   <video
@@ -299,28 +236,31 @@ export function RoomPage(): ReactElement {
                     onPlay={handleVideoPlay}
                     onPause={handleVideoPause}
                     onSeeked={handleVideoSeeked}
-                    className="aspect-video w-full bg-black"
+                    className="aspect-video w-full rounded-xl"
                   />
                   {!hasJoined && (
-                    <div className="absolute inset-0 z-10 grid place-items-center bg-stone-950/80 backdrop-blur-sm">
+                    <div className="absolute inset-0 z-10 grid place-items-center rounded-xl bg-bg/80">
                       <button
                         type="button"
                         onClick={handleJoinPlayback}
-                        className="cursor-pointer rounded-2xl bg-amber-300 px-8 py-4 text-base font-bold text-stone-950 shadow-lg transition hover:bg-amber-200"
+                        className="btn primary"
                       >
-                        Click to join
+                        <Icon name="play" /> Click to join
                       </button>
                     </div>
                   )}
                 </>
               ) : (
-                <div className="grid aspect-video w-full place-items-center bg-stone-900/60 p-8 text-center">
+                <div className="grid aspect-video min-h-56 w-full place-items-center p-4 text-center">
                   <div>
-                    <p className="text-lg font-semibold text-stone-200">No video yet</p>
-                    <p className="mt-1 text-sm text-stone-400">
-                      {isHost
-                        ? "Upload an MP4 file below to start the watch party."
-                        : "Waiting for the host to upload a video."}
+                    <svg className="mx-auto mb-4 w-24 sm:w-32" viewBox="0 0 128 104" fill="none" aria-hidden="true">
+                      <circle cx="54" cy="52" r="47" stroke="var(--accent)" />
+                      <circle cx="74" cy="52" r="47" stroke="var(--accent-strong)" opacity=".55" />
+                      <path d="M55 37 78 52 55 67Z" fill="var(--accent-strong)" stroke="var(--accent-strong)" strokeWidth="3" strokeLinejoin="round" />
+                    </svg>
+                    <h2 className="text-2xl">No video yet</h2>
+                    <p className="mt-2 text-sm text-muted">
+                      {isHost ? "Upload an MP4 below to start watching." : "Waiting for the host to upload a video."}
                     </p>
                   </div>
                 </div>
@@ -328,9 +268,7 @@ export function RoomPage(): ReactElement {
             </section>
 
             {!isHost && hasVideo && (
-              <p className="text-center text-xs text-stone-400">
-                Playback is controlled by the host.
-              </p>
+              <p className="text-sm text-muted">The host controls playback.</p>
             )}
 
             {isHost && (

@@ -1,9 +1,9 @@
-# Deployment Guide (Atlas + Cloudflare R2 + Render)
+# MultiVerse Deployment Guide (Atlas + Cloudflare R2 + Render)
 
 The repository includes [render.yaml](../render.yaml) for deploying the backend web service (`watch-party-api`) and frontend static site (`watch-party-client`) from the repository root.
 
 > [!NOTE]
-> **Render Free Tier:** The backend web service sleeps after about 15 minutes of inactivity. Before a demo or watch party, open `https://<your-backend>.onrender.com/health` and wait for `{"status":"ok","mongo":"connected"}` before sharing room links.
+> **Render Free Tier:** The backend web service sleeps after about 15 minutes of inactivity. Before a demo or viewing session, open `https://<your-backend>.onrender.com/health` and wait for `{"status":"ok","mongo":"connected"}` before sharing room links.
 
 ---
 
