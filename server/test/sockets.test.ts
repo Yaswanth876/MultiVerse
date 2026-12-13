@@ -15,6 +15,8 @@ import { computeCurrentTime } from "@shared/types";
 import { createApp } from "../src/app";
 import { createRoom, getRoom } from "../src/services/rooms";
 import { createRoomSocket } from "../src/sockets/roomSocket";
+import { PlaybackThrottle } from "../src/services/playbackThrottle";
+import { logger } from "../src/logger";
 
 type Client = Socket<ServerToClientEvents, ClientToServerEvents>;
 
@@ -22,8 +24,9 @@ async function startRoom(t: TestContext) {
   const database = await MongoMemoryServer.create();
   const directory = await mkdtemp(join(tmpdir(), "watch-socket-"));
   const origin = "https://watch.example";
-  const sockets = createRoomSocket(origin);
-  const server = createServer(createApp(origin, { UPLOAD_DIR: directory, MAX_UPLOAD_MB: 1 }, sockets));
+  const origins = [origin, "https://other.example"];
+  const sockets = createRoomSocket(origins);
+  const server = createServer(createApp(origins, { UPLOAD_DIR: directory, MAX_UPLOAD_MB: 1 }, sockets));
   sockets.attach(server);
   const clients: Client[] = [];
   t.after(async () => {
@@ -41,14 +44,99 @@ async function startRoom(t: TestContext) {
   const url = `http://127.0.0.1:${address.port}`;
   const { roomId, hostId } = await createRoom(origin);
 
-  function connect(): Client {
-    const client: Client = io(url, { transports: ["websocket"], reconnection: false });
+  function connect(clientOrigin?: string): Client {
+    const client: Client = io(url, {
+      transports: ["websocket"], reconnection: false,
+      extraHeaders: clientOrigin ? { Origin: clientOrigin } : undefined,
+    });
     clients.push(client);
     return client;
   }
 
-  return { roomId, hostId, url, connect };
+  return { roomId, hostId, url, connect, origins };
 }
+
+test("each playback bucket allows ten events and refills one token every 100 ms", () => {
+  let now = 0;
+  const bucket = new PlaybackThrottle(() => now);
+  for (let i = 0; i < 10; i++) assert.ok(bucket.take());
+  assert.equal(bucket.take(), false);
+  assert.ok(new PlaybackThrottle(() => now).take());
+  now = 99;
+  assert.equal(bucket.take(), false);
+  now = 100;
+  assert.ok(bucket.take());
+  assert.equal(bucket.take(), false);
+  now = 60_000;
+  for (let i = 0; i < 10; i++) assert.ok(bucket.take());
+  assert.equal(bucket.take(), false);
+});
+
+test("playback events share one socket budget and excess controls are dropped before persistence", {
+  timeout: 30000,
+}, async t => {
+  const { roomId, hostId, connect } = await startRoom(t);
+  const warning = t.mock.method(logger, "warn", () => {});
+  let now = 0;
+  t.mock.method(performance, "now", () => now);
+  const host = connect();
+  const guest = connect();
+  function join(client: Client, clientId: string): Promise<RoomStatePayload> {
+    const result = new Promise<RoomStatePayload>(resolve => client.once("room-state", resolve));
+    client.emit("join-room", { roomId, clientId });
+    return result;
+  }
+  await join(host, hostId);
+  await join(guest, crypto.randomUUID());
+  const events: number[] = [];
+  guest.on("player-sync", event => events.push(event.currentTime));
+  guest.on("player-seek", event => events.push(event.currentTime));
+  for (let i = 1; i < 10; i++) host.emit("player-sync", { currentTime: i });
+  host.emit("player-seek", { currentTime: 10 });
+  host.emit("player-play", { currentTime: 11 });
+  host.emit("player-pause", { currentTime: 12 });
+  host.emit("player-seek", { currentTime: 13 });
+  host.emit("player-sync", { currentTime: 14 });
+  // A subsequent join reads the stored state after all prior accepted events.
+  const state = await join(host, hostId);
+  assert.equal(state.currentTime, 10);
+  assert.equal(state.isPlaying, false);
+  assert.equal(warning.mock.callCount(), 1);
+  assert.ok(host.connected);
+  const denied = new Promise<string>(resolve => guest.once("room-error", error => resolve(error.code)));
+  guest.emit("player-sync", { currentTime: 15 });
+  assert.equal(await denied, "NOT_HOST");
+  now = 100;
+  const resumed = new Promise<void>(resolve => guest.on("player-seek", event => {
+    if (event.currentTime === 16) resolve();
+  }));
+  host.emit("player-seek", { currentTime: 16 });
+  await resumed;
+  assert.deepEqual(events, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 16]);
+});
+
+test("Socket.io uses the origin allowlist for polling and WebSocket", { timeout: 30000 }, async (t) => {
+  const { url, connect, origins } = await startRoom(t);
+  const polling = `${url}/socket.io/?EIO=4&transport=polling`;
+  function canConnect(origin: string): Promise<boolean> {
+    const client = connect(origin);
+    return new Promise(resolve => {
+      client.once("connect", () => resolve(true));
+      client.once("connect_error", () => resolve(false));
+    });
+  }
+
+  for (const origin of origins) {
+    const response = await fetch(polling, { method: "OPTIONS", headers: { Origin: origin } });
+    assert.equal(response.headers.get("access-control-allow-origin"), origin);
+    assert.equal(await canConnect(origin), true);
+  }
+  const denied = "https://unknown.example";
+  const response = await fetch(polling, { headers: { Origin: denied } });
+  assert.equal(response.status, 403);
+  assert.equal(response.headers.get("access-control-allow-origin"), null);
+  assert.equal(await canConnect(denied), false);
+});
 
 test("room membership, host controls, persistence and late joins", { timeout: 30000 }, async (t) => {
   const { roomId, hostId, connect } = await startRoom(t);

@@ -1,11 +1,12 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactElement } from "react";
 import { Link, useParams } from "react-router-dom";
 import type { RoomDTO } from "@shared/types";
 import { useRoomSocket } from "../hooks/useRoomSocket";
-import { ApiError, getRoom, getVideoUrl, uploadVideo } from "../lib/api";
+import { ApiError, getRoom, getVideoUrl } from "../lib/api";
+import { VideoUpload } from "../components/VideoUpload";
 import { getClientId } from "../lib/clientId";
 
-export function RoomPage() {
+export function RoomPage(): ReactElement {
   const { roomId = "" } = useParams<{ roomId: string }>();
   const clientId = useMemo(() => getClientId(), []);
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -14,15 +15,12 @@ export function RoomPage() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
 
-  const [selectedFile, setSelectedFile] = useState<File | null>(null);
-  const [uploading, setUploading] = useState(false);
-  const [uploadError, setUploadError] = useState<string | null>(null);
-
   const [hasJoined, setHasJoined] = useState(false);
   const [copied, setCopied] = useState(false);
 
   const {
     connected,
+    reconnecting,
     isHost,
     viewerCount,
     roomError,
@@ -74,23 +72,6 @@ export function RoomPage() {
     await navigator.clipboard.writeText(window.location.href);
     setCopied(true);
     window.setTimeout(() => setCopied(false), 2000);
-  }
-
-  async function handleUpload(event: FormEvent<HTMLFormElement>): Promise<void> {
-    event.preventDefault();
-    if (!selectedFile) return;
-
-    setUploading(true);
-    setUploadError(null);
-    try {
-      await uploadVideo(roomId, clientId, selectedFile);
-      setRoom((prev) => (prev ? { ...prev, hasVideo: true } : prev));
-      setSelectedFile(null);
-    } catch (err) {
-      setUploadError(err instanceof Error ? err.message : "Upload failed");
-    } finally {
-      setUploading(false);
-    }
   }
 
   function handleJoinPlayback(): void {
@@ -152,7 +133,7 @@ export function RoomPage() {
     <main className="min-h-dvh bg-stone-950 px-4 py-6 text-stone-100 sm:px-8">
       <div className="mx-auto max-w-5xl space-y-6">
         <header className="flex flex-wrap items-center justify-between gap-4 border-b border-stone-800 pb-4">
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-3">
             <Link to="/" className="text-xl font-bold tracking-tight text-stone-100">
               Watch <span className="text-amber-300">Party</span>
             </Link>
@@ -169,7 +150,7 @@ export function RoomPage() {
                   : "bg-stone-900 text-stone-400 border border-stone-800"
               }`}
             >
-              {connected ? "Connected" : "Connecting..."}
+              {connected ? "Connected" : reconnecting ? "Reconnecting..." : "Connecting..."}
             </span>
           </div>
 
@@ -181,6 +162,16 @@ export function RoomPage() {
             {copied ? "Copied!" : "Copy room link"}
           </button>
         </header>
+
+        {reconnecting && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="rounded-xl border border-amber-500/40 bg-amber-950/50 px-4 py-3 text-sm text-amber-200"
+          >
+            Reconnecting...
+          </div>
+        )}
 
         {roomError && (
           <div
@@ -239,34 +230,13 @@ export function RoomPage() {
         )}
 
         {isHost && (
-          <section className="rounded-2xl border border-stone-800 bg-stone-900/60 p-6">
-            <h2 className="text-sm font-semibold uppercase tracking-wider text-stone-300">
-              {hasVideo ? "Replace Video (MP4)" : "Upload Video (MP4)"}
-            </h2>
-            <form
-              onSubmit={(e) => void handleUpload(e)}
-              className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-center"
-            >
-              <input
-                type="file"
-                accept="video/mp4,.mp4"
-                onChange={(e) => setSelectedFile(e.target.files?.[0] ?? null)}
-                className="block w-full text-sm text-stone-300 file:mr-4 file:cursor-pointer file:rounded-lg file:border-0 file:bg-stone-800 file:px-4 file:py-2 file:text-sm file:font-medium file:text-stone-100 hover:file:bg-stone-700"
-              />
-              <button
-                type="submit"
-                disabled={!selectedFile || uploading}
-                className="shrink-0 cursor-pointer rounded-xl bg-amber-300 px-5 py-2.5 text-sm font-semibold text-stone-950 transition hover:bg-amber-200 disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                {uploading ? "Uploading..." : "Upload MP4"}
-              </button>
-            </form>
-            {uploadError && (
-              <p role="alert" className="mt-3 text-sm text-red-300">
-                {uploadError}
-              </p>
-            )}
-          </section>
+          <VideoUpload
+            key={roomId}
+            roomId={roomId}
+            clientId={clientId}
+            hasVideo={hasVideo}
+            onUploaded={() => setRoom(prev => prev ? { ...prev, hasVideo: true } : prev)}
+          />
         )}
       </div>
     </main>

@@ -25,6 +25,7 @@ export interface UseRoomSocketOptions {
 
 export interface UseRoomSocketResult {
   connected: boolean;
+  reconnecting: boolean;
   isHost: boolean;
   viewerCount: number;
   roomError: ErrorPayload | null;
@@ -47,8 +48,12 @@ export function useRoomSocket({
   const isRemoteUpdateRef = useRef<boolean>(false);
   const remoteResetTimerRef = useRef<number | null>(null);
   const hasJoinedRef = useRef<boolean>(hasJoined);
+  const hasConnectedRef = useRef<boolean>(false);
+  const isHostRef = useRef<boolean>(false);
+  const isPlayingRef = useRef<boolean>(false);
 
   const [connected, setConnected] = useState(false);
+  const [reconnecting, setReconnecting] = useState(false);
   const [isHost, setIsHost] = useState(false);
   const [viewerCount, setViewerCount] = useState(0);
   const [roomError, setRoomError] = useState<ErrorPayload | null>(null);
@@ -56,6 +61,8 @@ export function useRoomSocket({
   const [videoVersion, setVideoVersion] = useState(0);
 
   hasJoinedRef.current = hasJoined;
+  isHostRef.current = isHost;
+  isPlayingRef.current = Boolean(roomState?.isPlaying);
 
   const markRemoteUpdate = useCallback(() => {
     isRemoteUpdateRef.current = true;
@@ -107,13 +114,18 @@ export function useRoomSocket({
     socketRef.current = socket;
 
     const handleConnect = (): void => {
+      hasConnectedRef.current = true;
       setConnected(true);
+      setReconnecting(false);
       setRoomError(null);
       socket.emit("join-room", { roomId, clientId });
     };
 
     const handleDisconnect = (): void => {
       setConnected(false);
+      if (hasConnectedRef.current) {
+        setReconnecting(true);
+      }
     };
 
     const handleRoomState = (payload: RoomStatePayload): void => {
@@ -167,7 +179,12 @@ export function useRoomSocket({
       const video = videoRef.current;
       if (
         !hasJoinedRef.current ||
+        isHostRef.current ||
+        !isPlayingRef.current ||
         !video ||
+        video.paused ||
+        video.seeking ||
+        video.readyState < HTMLMediaElement.HAVE_FUTURE_DATA ||
         !shouldCorrectDrift(video.currentTime, payload.currentTime, DRIFT_THRESHOLD_SECONDS)
       ) {
         return;
@@ -209,6 +226,7 @@ export function useRoomSocket({
       socket.off("player-sync", handlePlayerSync);
       socket.off("viewer-count", handleViewerCount);
       socket.off("room-error", handleRoomError);
+      hasConnectedRef.current = false;
       socket.disconnect();
       socketRef.current = null;
     };
@@ -261,6 +279,7 @@ export function useRoomSocket({
 
   return {
     connected,
+    reconnecting,
     isHost,
     viewerCount,
     roomError,

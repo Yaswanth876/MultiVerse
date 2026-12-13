@@ -19,7 +19,7 @@ test("host uploads, file replacement and streaming", async (t) => {
   });
   await mongoose.connect(database.getUri());
   const origin = "https://watch.example";
-  const server = createApp(origin, { UPLOAD_DIR: directory, MAX_UPLOAD_MB: 64 / 1024 ** 2 })
+  const server = createApp([origin], { UPLOAD_DIR: directory, MAX_UPLOAD_MB: 64 / 1024 ** 2 })
     .listen(0, "127.0.0.1");
   t.after(() => { server.close(); });
   await once(server, "listening");

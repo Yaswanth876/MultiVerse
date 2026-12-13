@@ -1,6 +1,6 @@
 import type { CreateRoomResponse, RoomDTO } from "@shared/types";
 
-const API_URL = (import.meta.env.VITE_API_URL ?? "").replace(/\/$/, "");
+const API_URL = (import.meta.env?.VITE_API_URL ?? "").replace(/\/$/, "");
 
 export class ApiError extends Error {
   readonly status: number;
@@ -48,33 +48,42 @@ export async function createRoom(clientId: string): Promise<CreateRoomResponse> 
   return (await response.json()) as CreateRoomResponse;
 }
 
+function roomUrl(roomId: string): string {
+  return `${API_URL}/api/rooms/${encodeURIComponent(roomId)}`;
+}
+
 export async function getRoom(roomId: string): Promise<RoomDTO> {
-  const response = await fetch(`${API_URL}/api/rooms/${encodeURIComponent(roomId)}`);
+  const response = await fetch(roomUrl(roomId));
   if (!response.ok) {
     throw new ApiError(response.status, await parseErrorMessage(response));
   }
   return (await response.json()) as RoomDTO;
 }
 
-export async function uploadVideo(
+export function roomUploadUrl(roomId: string): string {
+  return `${roomUrl(roomId)}/upload`;
+}
+
+export async function postUpload(
   roomId: string,
   clientId: string,
-  file: File,
-): Promise<{ hasVideo: boolean }> {
-  const body = new FormData();
-  body.append("video", file);
-
-  const response = await fetch(`${API_URL}/api/rooms/${encodeURIComponent(roomId)}/upload`, {
+  action: "init" | "part-url" | "complete" | "abort",
+  body: unknown,
+  signal?: AbortSignal,
+): Promise<unknown> {
+  const response = await fetch(`${roomUrl(roomId)}/uploads/${action}`, {
     method: "POST",
-    headers: { clientId },
-    body,
+    headers: { clientId, "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+    signal,
+    keepalive: action === "abort",
   });
   if (!response.ok) {
     throw new ApiError(response.status, await parseErrorMessage(response));
   }
-  return (await response.json()) as { hasVideo: boolean };
+  return response.status === 204 ? undefined : response.json();
 }
 
 export function getVideoUrl(roomId: string): string {
-  return `${API_URL}/api/rooms/${encodeURIComponent(roomId)}/video`;
+  return `${roomUrl(roomId)}/video`;
 }

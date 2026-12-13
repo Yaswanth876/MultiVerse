@@ -8,13 +8,15 @@
   "scripts": {
     "typecheck": "npm run typecheck --workspaces",
     "test": "npm test -w server",
-    "build": "npm run build -w client"
+    "build": "npm run build -w client",
+    "e2e": "playwright test"
   },
   "dependencies": {
     "zod": "^4.1.0"
   },
   "devDependencies": {
-    "typescript": "^5.9.3",
-    "@types/node": "^24.0.0"
+    "@playwright/test": "^1.66.0",
+    "@types/node": "^24.0.0",
+    "typescript": "^5.9.3"
   }
 }

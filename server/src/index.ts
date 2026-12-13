@@ -1,31 +1,72 @@
-import dotenv from "dotenv";
+import { config } from "./config";
 import mongoose from "mongoose";
-import { z } from "zod";
 import { createApp } from "./app";
 import { createServer } from "node:http";
 import { createRoomSocket } from "./sockets/roomSocket";
-import { uploadConfig } from "./middleware/upload";
+import { createStorageProvider } from "./storage";
+import { prepareRoomCleanup } from "./models/Room";
+import { runCleanup, startCleanup } from "./jobs/cleanup";
+import { logger } from "./logger";
 
-dotenv.config({ path: [".env", ".env.example"], quiet: true });
-
-const config = uploadConfig.extend({
-  PORT: z.coerce.number().int().min(1).max(65535),
-  MONGO_URI: z.string().min(1),
-  CLIENT_ORIGIN: z.url({ protocol: /^https?$/ }),
-}).parse(process.env);
-
-const origin = new URL(config.CLIENT_ORIGIN).origin;
-const io = createRoomSocket(origin);
-const server = createServer(createApp(origin, config, io));
+let draining = false;
+let stopCleanup: (() => Promise<void>) | undefined;
+const io = createRoomSocket(config.CLIENT_ORIGIN);
+const storage = createStorageProvider(config);
+const uploads = config.STORAGE_DRIVER === "r2"
+  ? { storage, MAX_UPLOAD_MB: config.MAX_UPLOAD_MB }
+  : config;
+const server = createServer(createApp(config.CLIENT_ORIGIN, uploads, io, {
+  roomLimits: config, isDraining: () => draining,
+}));
 io.attach(server);
+
+async function shutdown(): Promise<void> {
+  if (draining) return;
+  draining = true;
+  logger.info("Server shutting down");
+  const deadline = setTimeout(() => {
+    logger.fatal("Shutdown exceeded 30 seconds");
+    process.exit(1);
+  }, 30_000);
+  deadline.unref();
+  // Socket.io closes its attached HTTP server and waits for active requests.
+  const results = await Promise.allSettled([stopCleanup?.(), io.close()]);
+  if (results.some(result => result.status === "rejected")) {
+    logger.error("Could not drain all server operations");
+    process.exitCode = 1;
+  }
+  try {
+    await mongoose.disconnect();
+    logger.info("Server stopped");
+  } catch {
+    logger.error("MongoDB shutdown failed");
+    process.exitCode = 1;
+  }
+}
+
+process.once("SIGINT", shutdown);
+process.once("SIGTERM", shutdown);
+mongoose.connection.on("error", () => logger.error("MongoDB connection error"));
+server.on("error", () => {
+  logger.error("HTTP server error");
+  process.exitCode = 1;
+  void shutdown();
+});
 
 try {
   await mongoose.connect(config.MONGO_URI);
-  console.log("MongoDB connected");
-  server.listen(config.PORT, () => {
-    console.log(`Server listening on port ${config.PORT}`);
-  });
+  logger.info("MongoDB connected");
+  await prepareRoomCleanup();
+  if (!draining) {
+    stopCleanup = startCleanup(() => runCleanup(config, storage));
+    server.listen(config.PORT, () => {
+      logger.info({ port: config.PORT }, "Server listening");
+    });
+  }
 } catch {
-  console.error("Server startup failed. Check MONGO_URI and MongoDB availability.");
-  process.exitCode = 1;
+  if (!draining) {
+    logger.fatal("Server startup failed. Check MongoDB connectivity and Room index permissions.");
+    process.exitCode = 1;
+    await shutdown();
+  }
 }
