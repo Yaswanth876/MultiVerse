@@ -23,5 +23,8 @@ export function computeCurrentTime(p: PlaybackState, now: number = Date.now()): 
 }
 
 export function shouldCorrectDrift(local: number, host: number, threshold: number): boolean {
+  if (!Number.isFinite(local) || !Number.isFinite(host) || !Number.isFinite(threshold)) {
+    return false;
+  }
   return Math.abs(local - host) > threshold;
 }
