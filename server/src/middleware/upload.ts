@@ -2,15 +2,10 @@ import { randomUUID } from "node:crypto";
 import { resolve, extname } from "node:path";
 import type { RequestHandler } from "express";
 import multer from "multer";
-import { z } from "zod";
+import type { Config } from "../configSchema";
 import { InvalidUploadError } from "../services/upload";
 
-export const uploadConfig = z.object({
-  UPLOAD_DIR: z.string().trim().min(1),
-  MAX_UPLOAD_MB: z.coerce.number().positive(),
-});
-
-export type UploadConfig = z.infer<typeof uploadConfig>;
+export type UploadConfig = Pick<Config, "UPLOAD_DIR" | "MAX_UPLOAD_MB">;
 
 export function videoUpload(config: UploadConfig): RequestHandler {
   const maxBytes = Math.floor(config.MAX_UPLOAD_MB * 1024 * 1024);

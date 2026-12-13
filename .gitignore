@@ -3,3 +3,5 @@ dist
 .env
 uploads/
 .DS_Store
+playwright-report/
+test-results/

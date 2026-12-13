@@ -12,7 +12,7 @@ export async function roomState({ roomId, clientId }: JoinRoomPayload): Promise<
   return {
     serverTime,
     isHost: room.hostId === clientId,
-    hasVideo: Boolean(room.videoPath),
+    hasVideo: Boolean(room.videoKey || room.videoPath),
     isPlaying: room.playback?.isPlaying ?? false,
     currentTime: room.playback ? computeCurrentTime(room.playback, serverTime) : 0,
   };
