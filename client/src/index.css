@@ -1,1 +1,90 @@
+@import "@fontsource/space-grotesk/latin-600.css";
+@import "@fontsource/inter/latin-400.css";
+@import "@fontsource/inter/latin-500.css";
+@import "@fontsource/inter/latin-600.css";
+@import "@fontsource/inter/latin-700.css";
 @import "tailwindcss";
+
+:root {
+  color-scheme: dark;
+  --bg: #08060d;
+  --surface: #110d1a;
+  --surface-2: #19132a;
+  --border: #2a2140;
+  --text: #ece8f6;
+  --text-muted: #9a90b5;
+  --accent: #8b5cf6;
+  --accent-strong: #a78bfa;
+  --danger: #f43f5e;
+}
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
+  --color-line: var(--border);
+  --color-ink: var(--text);
+  --color-muted: var(--text-muted);
+  --color-accent: var(--accent);
+  --color-accent-strong: var(--accent-strong);
+  --color-danger: var(--danger);
+  --font-display: "Space Grotesk", sans-serif;
+  --font-sans: "Inter", sans-serif;
+}
+
+@layer base {
+  body { @apply bg-bg text-ink font-sans; }
+  h1, h2 { @apply font-display font-semibold tracking-tight; }
+  button, a, input, video, ::file-selector-button {
+    transition: background-color 170ms ease, border-color 170ms ease, color 170ms ease, outline-color 170ms ease;
+  }
+  button, ::file-selector-button { cursor: pointer; }
+  :disabled, :disabled::file-selector-button { cursor: not-allowed; }
+  :focus-visible { outline: 2px solid var(--accent-strong); outline-offset: 2px; }
+  input::placeholder { color: var(--text-muted); }
+}
+
+@layer components {
+  .panel { @apply rounded-xl border border-line bg-surface; }
+  .field { @apply min-w-0 rounded-lg border border-line bg-bg px-3.5 py-3 text-base; }
+  .btn {
+    @apply inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-lg border border-line px-4 py-2 text-sm font-medium;
+  }
+  .btn:hover:enabled, a.btn:hover { @apply border-accent-strong bg-surface-2; }
+  /* The specified light-on-purple pair requires large, bold text for AA. */
+  .btn.primary {
+    @apply border-transparent bg-accent px-5 py-2.5 text-[19px] leading-7 font-bold tracking-tight text-ink;
+  }
+  .btn.primary:hover:enabled, a.btn.primary:hover { @apply bg-accent-strong text-bg; }
+  .btn.danger { @apply border-danger text-danger; }
+  .btn.danger:hover:enabled { @apply border-danger bg-danger text-bg; }
+  .btn:disabled { @apply border-line bg-surface-2 text-muted; }
+  .modal { @apply fixed inset-0 z-50 grid place-items-center overflow-y-auto bg-bg/90 p-4; }
+  .notice { @apply rounded-xl border border-line bg-surface-2 px-4 py-3 text-sm text-ink; }
+  .avatar {
+    @apply grid size-8 shrink-0 place-items-center rounded-lg bg-surface-2 text-sm font-semibold uppercase text-accent-strong;
+  }
+  .home-art {
+    position: absolute;
+    pointer-events: none;
+    width: min(77vw, 1120px);
+    overflow: visible;
+    right: -29%;
+    bottom: -23%;
+    opacity: .62;
+    color: var(--accent);
+  }
+  @media (max-width: 800px) {
+    .home-art { width: 110vw; right: -47%; bottom: -39vw; opacity: .45; }
+  }
+  @media (max-width: 520px) {
+    .home-art { width: 139vw; right: -53%; bottom: -58vw; }
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after, ::file-selector-button {
+    animation: none !important;
+    transition: none !important;
+  }
+}

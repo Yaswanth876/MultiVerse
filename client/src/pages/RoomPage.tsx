@@ -1,15 +1,25 @@
 import { useEffect, useMemo, useRef, useState, type ReactElement } from "react";
-import { Link, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams } from "react-router-dom";
 import type { RoomDTO } from "@shared/types";
+import { Brand, Icon } from "../components/Brand";
+import { EndPartyModal } from "../components/EndPartyModal";
+import { NicknameModal } from "../components/NicknameModal";
+import { VideoUpload } from "../components/VideoUpload";
+import { ViewersPanel } from "../components/ViewersPanel";
 import { useRoomSocket } from "../hooks/useRoomSocket";
 import { ApiError, getRoom, getVideoUrl } from "../lib/api";
-import { VideoUpload } from "../components/VideoUpload";
 import { getClientId } from "../lib/clientId";
+import { getStoredNickname, saveNickname } from "../lib/nickname";
 
 export function RoomPage(): ReactElement {
+  const navigate = useNavigate();
   const { roomId = "" } = useParams<{ roomId: string }>();
   const clientId = useMemo(() => getClientId(), []);
   const videoRef = useRef<HTMLVideoElement | null>(null);
+
+  const [nickname, setNickname] = useState<string | null>(() => getStoredNickname());
+  const [editingNickname, setEditingNickname] = useState(false);
+  const [confirmEndOpen, setConfirmEndOpen] = useState(false);
 
   const [room, setRoom] = useState<RoomDTO | null>(null);
   const [loading, setLoading] = useState(true);
@@ -23,6 +33,9 @@ export function RoomPage(): ReactElement {
     reconnecting,
     isHost,
     viewerCount,
+    viewers,
+    partyEnded,
+    endingParty,
     roomError,
     roomState,
     videoVersion,
@@ -31,9 +44,13 @@ export function RoomPage(): ReactElement {
     emitPause,
     emitSeek,
     syncVideoToState,
+    updateNickname,
+    leaveRoom,
+    endParty,
   } = useRoomSocket({
     roomId,
     clientId,
+    nickname,
     videoRef,
     hasJoined,
   });
@@ -51,9 +68,9 @@ export function RoomPage(): ReactElement {
       .catch((err) => {
         if (!active) return;
         if (err instanceof ApiError && err.status === 404) {
-          setLoadError("Room not found.");
+          setLoadError("Universe not found.");
         } else {
-          setLoadError(err instanceof Error ? err.message : "Failed to load room.");
+          setLoadError(err instanceof Error ? err.message.replace(/\broom\b/gi, "universe") : "Could not load this universe.");
         }
       })
       .finally(() => {
@@ -102,142 +119,175 @@ export function RoomPage(): ReactElement {
     emitSeek(videoRef.current.currentTime);
   }
 
-  if (loading) {
-    return (
-      <main className="grid min-h-dvh place-items-center bg-stone-950 px-6 text-stone-300">
-        <p>Loading room...</p>
-      </main>
-    );
+  function handleLeave(): void {
+    leaveRoom();
+    setRoom(null);
+    navigate("/");
   }
 
-  if (loadError) {
+  if (loading) {
+    return <main className="grid min-h-dvh place-items-center text-muted" role="status">Loading universe…</main>;
+  }
+
+  if (loadError || partyEnded) {
     return (
-      <main className="grid min-h-dvh place-items-center bg-stone-950 px-6 text-stone-100">
-        <div className="max-w-md rounded-2xl border border-stone-800 bg-stone-900/70 p-8 text-center">
-          <h1 className="text-2xl font-bold text-stone-100">{loadError}</h1>
-          <p className="mt-2 text-sm text-stone-400">
-            Check the link or create a new Watch Party room.
+      <main className="grid min-h-dvh place-items-center px-6">
+        <div className="panel max-w-md p-8">
+          <Brand />
+          <h1 className="mt-8 text-3xl">{loadError || "The host collapsed this universe"}</h1>
+          <p className="mt-3 text-muted">
+            {loadError ? "Check the link or create a new universe." : "This universe and its video are no longer available."}
           </p>
-          <Link
-            to="/"
-            className="mt-6 inline-block rounded-xl bg-amber-300 px-5 py-2.5 text-sm font-semibold text-stone-950 transition hover:bg-amber-200"
-          >
-            Back to Home
-          </Link>
+          <Link to="/" className="btn primary mt-6">Back to home</Link>
         </div>
       </main>
     );
   }
 
   return (
-    <main className="min-h-dvh bg-stone-950 px-4 py-6 text-stone-100 sm:px-8">
-      <div className="mx-auto max-w-5xl space-y-6">
-        <header className="flex flex-wrap items-center justify-between gap-4 border-b border-stone-800 pb-4">
-          <div className="flex flex-wrap items-center gap-3">
-            <Link to="/" className="text-xl font-bold tracking-tight text-stone-100">
-              Watch <span className="text-amber-300">Party</span>
-            </Link>
-            <span className="rounded-full border border-stone-700 bg-stone-900 px-3 py-1 text-xs font-medium text-stone-300">
-              {isHost ? "Host" : "Guest"}
+    <main className="min-h-dvh">
+      {!nickname && (
+        <NicknameModal
+          initialValue={getStoredNickname() ?? ""}
+          onSave={(name) => setNickname(saveNickname(name))}
+        />
+      )}
+
+      {editingNickname && nickname && (
+        <NicknameModal
+          initialValue={nickname}
+          title="Edit nickname"
+          submitLabel="Save"
+          onSave={(name) => {
+            const saved = saveNickname(name);
+            setNickname(saved);
+            updateNickname(saved);
+            setEditingNickname(false);
+          }}
+          onCancel={() => setEditingNickname(false)}
+        />
+      )}
+
+      {confirmEndOpen && (
+        <EndPartyModal
+          pending={endingParty}
+          onConfirm={endParty}
+          onCancel={() => setConfirmEndOpen(false)}
+        />
+      )}
+
+      <header className="border-b border-line">
+        <div className="mx-auto flex h-17 max-w-[1440px] items-center justify-between gap-3 px-4 sm:px-8 lg:px-12">
+          <Link to="/" className="flex shrink-0 rounded"><Brand /></Link>
+          <div className="flex min-w-0 items-center gap-3 text-sm sm:gap-6">
+            <span className="flex shrink-0 items-center gap-2 text-muted">
+              <Icon name="people" />
+              <span>{viewerCount} <span className="max-sm:sr-only">{viewerCount === 1 ? "viewer" : "viewers"}</span></span>
             </span>
-            <span className="rounded-full border border-stone-800 bg-stone-900 px-3 py-1 text-xs text-stone-300">
-              {viewerCount} {viewerCount === 1 ? "viewer" : "viewers"}
-            </span>
-            <span
-              className={`rounded-full px-2.5 py-1 text-xs ${
-                connected
-                  ? "bg-emerald-950/70 text-emerald-300 border border-emerald-700/40"
-                  : "bg-stone-900 text-stone-400 border border-stone-800"
-              }`}
-            >
-              {connected ? "Connected" : reconnecting ? "Reconnecting..." : "Connecting..."}
+            {nickname && (
+              <button type="button" onClick={() => setEditingNickname(true)} aria-label={`Edit nickname, ${nickname}`}
+                className="flex min-h-11 min-w-0 items-center gap-2 rounded-lg hover:text-accent-strong">
+                <span className="avatar max-sm:hidden">{Array.from(nickname)[0]}</span>
+                <span className="max-w-40 truncate">{nickname}</span>
+                <span className="shrink-0 text-accent-strong"><Icon name="edit" /></span>
+              </button>
+            )}
+          </div>
+        </div>
+      </header>
+      <div className="mx-auto max-w-[1440px] space-y-5 px-4 py-5 sm:px-8 lg:px-12 lg:py-8">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <h1 className="font-display text-2xl">{isHost ? "Host" : "Guest"}</h1>
+            <span className="flex items-center gap-2 border-l border-line pl-3 text-sm text-muted" role="status">
+              <span className={`size-2 rounded-full ${connected ? "bg-accent-strong" : "bg-muted"}`} />
+              {connected ? "Connected" : reconnecting ? "Reconnecting…" : "Connecting…"}
             </span>
           </div>
-
-          <button
-            type="button"
-            onClick={() => void handleCopyLink()}
-            className="cursor-pointer rounded-lg border border-stone-700 bg-stone-900 px-3.5 py-2 text-xs font-medium text-stone-200 transition hover:bg-stone-800"
-          >
-            {copied ? "Copied!" : "Copy room link"}
-          </button>
-        </header>
-
-        {reconnecting && (
-          <div
-            role="status"
-            aria-live="polite"
-            className="rounded-xl border border-amber-500/40 bg-amber-950/50 px-4 py-3 text-sm text-amber-200"
-          >
-            Reconnecting...
+          <div className="flex flex-wrap gap-2 max-sm:w-full max-sm:[&>button]:grow max-sm:[&>button]:px-2">
+            <button type="button" onClick={() => void handleCopyLink()} className="btn">
+              <Icon name="copy" /> {copied ? "Copied!" : "Copy universe link"}
+            </button>
+            <button type="button" onClick={handleLeave} className="btn">
+              <Icon name="leave" /> Leave universe
+            </button>
+            {isHost && (
+              <button type="button" onClick={() => setConfirmEndOpen(true)} disabled={endingParty} className="btn danger">
+                Collapse universe
+              </button>
+            )}
           </div>
-        )}
+        </div>
 
-        {roomError && (
-          <div
-            role="alert"
-            className="rounded-xl border border-red-500/40 bg-red-950/50 px-4 py-3 text-sm text-red-200"
-          >
-            {roomError.message}
-          </div>
-        )}
+        {roomError && <p role="alert" className="notice">{roomError.message.replace(/\broom\b/gi, "universe")}</p>}
 
-        <section className="relative overflow-hidden rounded-2xl border border-stone-800 bg-black shadow-2xl">
-          {hasVideo ? (
-            <>
-              <video
-                ref={videoRef}
-                src={videoSrc}
-                controls={isHost}
-                playsInline
-                preload="metadata"
-                onLoadedMetadata={handleLoadedMetadata}
-                onPlay={handleVideoPlay}
-                onPause={handleVideoPause}
-                onSeeked={handleVideoSeeked}
-                className="aspect-video w-full bg-black"
-              />
-              {!hasJoined && (
-                <div className="absolute inset-0 z-10 grid place-items-center bg-stone-950/80 backdrop-blur-sm">
-                  <button
-                    type="button"
-                    onClick={handleJoinPlayback}
-                    className="cursor-pointer rounded-2xl bg-amber-300 px-8 py-4 text-base font-bold text-stone-950 shadow-lg transition hover:bg-amber-200"
-                  >
-                    Click to join
-                  </button>
+        <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_280px]">
+          <div className="contents lg:block lg:space-y-5">
+            <section className="panel relative min-w-0">
+              {hasVideo ? (
+                <>
+                  <video
+                    ref={videoRef}
+                    src={videoSrc}
+                    controls={isHost}
+                    playsInline
+                    preload="metadata"
+                    onLoadedMetadata={handleLoadedMetadata}
+                    onPlay={handleVideoPlay}
+                    onPause={handleVideoPause}
+                    onSeeked={handleVideoSeeked}
+                    className="aspect-video w-full rounded-xl"
+                  />
+                  {!hasJoined && (
+                    <div className="absolute inset-0 z-10 grid place-items-center rounded-xl bg-bg/80">
+                      <button
+                        type="button"
+                        onClick={handleJoinPlayback}
+                        className="btn primary"
+                      >
+                        <Icon name="play" /> Click to join
+                      </button>
+                    </div>
+                  )}
+                </>
+              ) : (
+                <div className="grid aspect-video min-h-56 w-full place-items-center p-4 text-center">
+                  <div>
+                    <svg className="mx-auto mb-4 w-24 sm:w-32" viewBox="0 0 128 104" fill="none" aria-hidden="true">
+                      <circle cx="54" cy="52" r="47" stroke="var(--accent)" />
+                      <circle cx="74" cy="52" r="47" stroke="var(--accent-strong)" opacity=".55" />
+                      <path d="M55 37 78 52 55 67Z" fill="var(--accent-strong)" stroke="var(--accent-strong)" strokeWidth="3" strokeLinejoin="round" />
+                    </svg>
+                    <h2 className="text-2xl">No video yet</h2>
+                    <p className="mt-2 text-sm text-muted">
+                      {isHost ? "Upload an MP4 below to start watching." : "Waiting for the host to upload a video."}
+                    </p>
+                  </div>
                 </div>
               )}
-            </>
-          ) : (
-            <div className="grid aspect-video w-full place-items-center bg-stone-900/60 p-8 text-center">
-              <div>
-                <p className="text-lg font-semibold text-stone-200">No video yet</p>
-                <p className="mt-1 text-sm text-stone-400">
-                  {isHost
-                    ? "Upload an MP4 file below to start the watch party."
-                    : "Waiting for the host to upload a video."}
-                </p>
-              </div>
-            </div>
-          )}
-        </section>
+            </section>
 
-        {!isHost && hasVideo && (
-          <p className="text-center text-xs text-stone-400">
-            Playback is controlled by the host.
-          </p>
-        )}
+            {!isHost && hasVideo && (
+              <p className="text-sm text-muted">The host controls playback.</p>
+            )}
 
-        {isHost && (
-          <VideoUpload
-            key={roomId}
-            roomId={roomId}
-            clientId={clientId}
-            hasVideo={hasVideo}
-            onUploaded={() => setRoom(prev => prev ? { ...prev, hasVideo: true } : prev)}
+            {isHost && (
+              <VideoUpload
+                key={roomId}
+                roomId={roomId}
+                clientId={clientId}
+                hasVideo={hasVideo}
+                onUploaded={() => setRoom(prev => prev ? { ...prev, hasVideo: true } : prev)}
+              />
+            )}
+          </div>
+
+          <ViewersPanel
+            viewers={viewers}
+            currentNickname={nickname}
+            isHost={isHost}
           />
-        )}
+        </div>
       </div>
     </main>
   );

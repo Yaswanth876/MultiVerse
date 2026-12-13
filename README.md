@@ -1,4 +1,4 @@
-# Watch Party
+# MultiVerse
 
 Real-time synchronized `.mp4` video rooms. A host creates a room, uploads a video, shares `/room/:roomId`, and guests watch in sync.
 
