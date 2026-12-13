@@ -12,6 +12,7 @@
     "e2e": "playwright test"
   },
   "dependencies": {
+    "mongodb": "^7.10.0",
     "zod": "^4.1.0"
   },
   "devDependencies": {

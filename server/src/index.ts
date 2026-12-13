@@ -44,9 +44,29 @@ async function shutdown(): Promise<void> {
   }
 }
 
+function mongoErrorDetails(error: unknown): {
+  errorName: string;
+  errorMessage: string;
+  reasonType?: string;
+} {
+  if (!(error instanceof Error)) {
+    return { errorName: "UnknownError", errorMessage: String(error) };
+  }
+  const errorMessage = error.message.replace(/(mongodb(?:\+srv)?:\/\/)[^\s/@]+@/gi, "$1[redacted]@");
+  const reason = "reason" in error && typeof error.reason === "object" && error.reason !== null
+    ? error.reason
+    : undefined;
+  const reasonType = reason && "type" in reason && typeof reason.type === "string"
+    ? reason.type
+    : undefined;
+  return { errorName: error.name, errorMessage, ...(reasonType ? { reasonType } : {}) };
+}
+
 process.once("SIGINT", shutdown);
 process.once("SIGTERM", shutdown);
-mongoose.connection.on("error", () => logger.error("MongoDB connection error"));
+mongoose.connection.on("error", (error: unknown) => {
+  logger.error(mongoErrorDetails(error), "MongoDB connection error");
+});
 server.on("error", () => {
   logger.error("HTTP server error");
   process.exitCode = 1;
@@ -72,9 +92,12 @@ try {
       logger.info({ port: config.PORT }, "Server listening");
     });
   }
-} catch {
+} catch (error: unknown) {
   if (!draining) {
-    logger.fatal("Server startup failed. Check MongoDB connectivity and Room index permissions.");
+    logger.fatal(
+      mongoErrorDetails(error),
+      "Server startup failed. Check MongoDB connectivity and Room index permissions.",
+    );
     process.exitCode = 1;
     await shutdown();
   }
