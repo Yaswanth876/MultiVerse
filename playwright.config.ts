@@ -4,7 +4,7 @@ export default defineConfig({
   testDir: "./e2e",
   fullyParallel: false,
   workers: 1,
-  retries: process.env.CI ? 1 : 0,
+  retries: 0,
   timeout: 60_000,
   expect: {
     timeout: 15_000,
@@ -33,9 +33,10 @@ export default defineConfig({
       timeout: 120_000,
     },
     {
-      command: "npm run dev -w client",
+      command:
+        "npm run build -w client && npx vite preview client --config client/vite.config.ts --host 127.0.0.1 --port 5173 --strictPort",
       url: "http://localhost:5173",
-      reuseExistingServer: !process.env.CI,
+      reuseExistingServer: false,
       env: {
         ...process.env,
         VITE_API_URL: "http://localhost:5000",

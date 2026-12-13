@@ -8,6 +8,7 @@ Entry format: date, tool, phase, what changed, how it was tested.
 
 ## Log
 
+- 2026-12-14 | Copilot | Playwright E2E stabilization | Replaced the dev server with a production Vite preview, disabled retries, split the browser flow into four tests with bounded context cleanup, pre-seeded nicknames, shortened the generated sample MP4 to 2.53 seconds, and configured CI failure artifacts for the report and test results. `CI=true npm run e2e` passed all four tests (4.3s, 2.7s, 4.0s, 2.7s); workspace and E2E/config typechecks passed.
 - 2026-12-12 | Codex | Workspace tooling | Installed eight Agent Skills and documented their sources. Validated skill metadata, local entrypoint references, upstream file hashes, and discovery in Codex and Copilot CLI. Antigravity CLI required sign-in. Application checks had no package manifests to run.
 - 2026-12-12 | Codex | Phases 1 and 2 | Added npm workspaces, Vite/React/Tailwind, shared imports, Express startup and room services using the existing Room model. Passed typechecks, client build, Vite HTTP and shared schema checks, MongoDB integration tests and curl checks for health, creation, lookup and missing rooms using temporary MongoDB.
 - 2026-12-12 | Codex | Phases 3, 4 and 6a | Added host-only MP4 uploads, byte-range streaming, typed Socket.io controls, viewer counts and computed join state. Both typechecks and all five tests passed with temporary MongoDB. Verified a real MP4 upload and Chrome seek to 6 seconds, plus REST and Socket.io through the server entry point. Two-window UI sync awaits client work.

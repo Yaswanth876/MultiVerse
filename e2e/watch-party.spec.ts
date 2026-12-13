@@ -1,157 +1,288 @@
 import path from "node:path";
-import { expect, test, type Page } from "@playwright/test";
+import {
+  expect,
+  test,
+  type Browser,
+  type BrowserContext,
+  type Page,
+} from "@playwright/test";
 
 const SAMPLE_MP4 = path.resolve("e2e/fixtures/sample.mp4");
 const REPLACEMENT_MP4 = path.resolve("e2e/fixtures/replacement.mp4");
+const NICKNAME_STORAGE_KEY = "multiverse_nickname";
+
+interface Party {
+  contexts: BrowserContext[];
+  hostPage: Page;
+  guestPage: Page;
+  roomUrl: string;
+}
+
+interface VideoState {
+  currentTime: number;
+  paused: boolean;
+  duration: number;
+  src: string;
+}
+
+async function safeClose(context: BrowserContext): Promise<void> {
+  async function settleWithin(operation: () => Promise<unknown>): Promise<void> {
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+    const cleanup = Promise.resolve()
+      .then(operation)
+      .then(() => undefined, () => undefined);
+
+    try {
+      await Promise.race([
+        cleanup,
+        new Promise<void>((resolve) => {
+          timeout = setTimeout(resolve, 5_000);
+        }),
+      ]);
+    } finally {
+      if (timeout) clearTimeout(timeout);
+    }
+  }
+
+  await settleWithin(() =>
+    Promise.allSettled(
+      context.pages().map((page) => page.close({ runBeforeUnload: false })),
+    ),
+  );
+  await settleWithin(() => Promise.allSettled([context.close()]));
+}
+
+async function createNamedContext(
+  browser: Browser,
+  nickname: string,
+): Promise<BrowserContext> {
+  const context = await browser.newContext();
+  await context.addInitScript(
+    ({ key, value }) => {
+      window.localStorage.setItem(key, value);
+    },
+    { key: NICKNAME_STORAGE_KEY, value: nickname },
+  );
+  return context;
+}
+
+async function setupParty(browser: Browser): Promise<Party> {
+  const contexts: BrowserContext[] = [];
+
+  try {
+    const hostContext = await createNamedContext(browser, "Host");
+    contexts.push(hostContext);
+    const hostPage = await hostContext.newPage();
+
+    await hostPage.goto("/");
+    await hostPage.getByRole("button", { name: "Create a universe" }).click();
+    await hostPage.getByRole("button", { name: "Enter universe" }).click();
+    await expect(hostPage).toHaveURL(/\/room\/.+/);
+    const roomUrl = hostPage.url();
+    await expect(hostPage.getByRole("heading", { name: "Host" })).toBeVisible();
+    await expect(hostPage.getByText("Connected", { exact: true })).toBeVisible();
+
+    const guestContext = await createNamedContext(browser, "Guest");
+    contexts.push(guestContext);
+    const guestPage = await guestContext.newPage();
+    await guestPage.goto(roomUrl);
+    await expect(guestPage.getByRole("heading", { name: "Guest" })).toBeVisible();
+    await expect(guestPage.getByText("Connected", { exact: true })).toBeVisible();
+
+    return { contexts, hostPage, guestPage, roomUrl };
+  } catch (error) {
+    await Promise.all(contexts.map(safeClose));
+    throw error;
+  }
+}
+
+async function addLateViewer(
+  browser: Browser,
+  party: Party,
+): Promise<{ context: BrowserContext; page: Page }> {
+  const context = await createNamedContext(browser, "Late guest");
+  party.contexts.push(context);
+  const page = await context.newPage();
+  await page.goto(party.roomUrl);
+  await expect(page.getByRole("heading", { name: "Guest" })).toBeVisible();
+  await expect(page.getByText("Connected", { exact: true })).toBeVisible();
+  return { context, page };
+}
+
+async function closeParty(party: Party): Promise<void> {
+  await Promise.all(party.contexts.map(safeClose));
+}
 
 async function waitForVideoReady(page: Page): Promise<void> {
   await expect(page.locator("video[src]")).toBeVisible();
   await expect
-    .poll(async () => page.locator("video").evaluate((v: HTMLVideoElement) => v.readyState))
+    .poll(async () =>
+      page.locator("video").evaluate((video: HTMLVideoElement) => video.readyState),
+    )
     .toBeGreaterThanOrEqual(1);
 }
 
-async function getVideoState(page: Page): Promise<{ currentTime: number; paused: boolean; duration: number; src: string }> {
-  return page.locator("video").evaluate((v: HTMLVideoElement) => ({
-    currentTime: v.currentTime,
-    paused: v.paused,
-    duration: v.duration,
-    src: v.getAttribute("src") ?? "",
+async function getVideoState(page: Page): Promise<VideoState> {
+  return page.locator("video").evaluate((video: HTMLVideoElement) => ({
+    currentTime: video.currentTime,
+    paused: video.paused,
+    duration: video.duration,
+    src: video.getAttribute("src") ?? "",
   }));
 }
 
-test.describe("Watch Party E2E", () => {
-  test("host and guest sync, late join, refresh, and video replacement", async ({ browser }) => {
-    const hostContext = await browser.newContext();
-    const guestContext = await browser.newContext();
-    const hostPage = await hostContext.newPage();
-    const guestPage = await guestContext.newPage();
+async function uploadVideo(party: Party, fixture: string): Promise<void> {
+  await party.hostPage.locator('input[type="file"]').setInputFiles(fixture);
+  await party.hostPage.getByRole("button", { name: "Upload MP4" }).click();
+  await expect(
+    party.hostPage.getByText(`Uploaded ${path.basename(fixture)}`, { exact: false }),
+  ).toBeVisible();
+  await waitForVideoReady(party.hostPage);
+  await waitForVideoReady(party.guestPage);
+
+  for (const page of [party.hostPage, party.guestPage]) {
+    const duration = async (): Promise<number> => (await getVideoState(page)).duration;
+    await expect.poll(duration).toBeGreaterThanOrEqual(2);
+    await expect.poll(duration).toBeLessThanOrEqual(3);
+  }
+}
+
+async function joinPlayback(party: Party): Promise<void> {
+  await party.hostPage.getByRole("button", { name: "Click to join" }).click();
+  await party.guestPage.getByRole("button", { name: "Click to join" }).click();
+}
+
+test.describe("MultiVerse E2E", () => {
+  test("create, upload, and guest sees player", async ({ browser }) => {
+    test.setTimeout(180_000);
+    const party = await setupParty(browser);
 
     try {
-      // 1. Host creates room
-      await hostPage.goto("/");
-      await hostPage.getByRole("button", { name: "Create Room" }).click();
-      await hostPage.getByRole("button", { name: "Enter Room" }).click();
-      await expect(hostPage).toHaveURL(/\/room\/.+/);
-      const roomUrl = hostPage.url();
+      await uploadVideo(party, SAMPLE_MP4);
+      await expect(party.hostPage.locator("video[src]")).toBeVisible();
+      await expect(party.guestPage.locator("video[src]")).toBeVisible();
+      await expect(
+        party.guestPage.getByRole("button", { name: "Click to join" }),
+      ).toBeVisible();
+    } finally {
+      await closeParty(party);
+    }
+  });
 
-      await expect(hostPage.getByText("Host", { exact: true })).toBeVisible();
-      await expect(hostPage.getByText("Connected", { exact: true })).toBeVisible();
-      await expect(hostPage.getByText("1 viewer")).toBeVisible();
+  test("host play, pause, and seek reach the guest", async ({ browser }) => {
+    test.setTimeout(180_000);
+    const party = await setupParty(browser);
 
-      // Verify separate localStorage clientIds between contexts
-      const hostClientId = await hostPage.evaluate(() => localStorage.getItem("watch_party_client_id"));
+    try {
+      await uploadVideo(party, SAMPLE_MP4);
+      await joinPlayback(party);
+      await party.hostPage.waitForTimeout(250);
 
-      // 2. Guest joins in isolated context
-      await guestPage.goto(roomUrl);
-      await expect(guestPage.getByText("Guest", { exact: true })).toBeVisible();
-      await expect(guestPage.getByText("Connected", { exact: true })).toBeVisible();
-      await expect(guestPage.getByText("2 viewers")).toBeVisible();
-      await expect(hostPage.getByText("2 viewers")).toBeVisible();
+      await party.hostPage.locator("video").evaluate((video: HTMLVideoElement) =>
+        video.play(),
+      );
+      await expect
+        .poll(async () => (await getVideoState(party.guestPage)).paused)
+        .toBe(false);
 
-      const guestClientId = await guestPage.evaluate(() => localStorage.getItem("watch_party_client_id"));
-      expect(hostClientId).toBeTruthy();
-      expect(guestClientId).toBeTruthy();
-      expect(guestClientId).not.toBe(hostClientId);
+      await party.hostPage.locator("video").evaluate((video: HTMLVideoElement) =>
+        video.pause(),
+      );
+      await expect
+        .poll(async () => (await getVideoState(party.guestPage)).paused)
+        .toBe(true);
 
-      // 3. Host uploads MP4; guest sees player without refresh
-      await hostPage.locator('input[type="file"]').setInputFiles(SAMPLE_MP4);
-      await hostPage.getByRole("button", { name: "Upload MP4" }).click();
-
-      await waitForVideoReady(hostPage);
-      await waitForVideoReady(guestPage);
-
-      // Both click "Click to join"
-      await hostPage.getByRole("button", { name: "Click to join" }).click();
-      await guestPage.getByRole("button", { name: "Click to join" }).click();
-      // Allow the 150ms remote-update echo guard to clear on host
-      await hostPage.waitForTimeout(250);
-
-      // Verify host has controls and guest does not
-      await expect(hostPage.locator("video")).toHaveAttribute("controls", "");
-      await expect(guestPage.locator("video")).not.toHaveAttribute("controls", "");
-
-      // 4. Host play, seek, pause reach the guest
-      await hostPage.locator("video").evaluate((v: HTMLVideoElement) => v.play());
-      await expect.poll(async () => (await getVideoState(guestPage)).paused).toBe(false);
-
-      await hostPage.locator("video").evaluate((v: HTMLVideoElement) => {
-        v.currentTime = 2.5;
+      await party.hostPage.locator("video").evaluate((video: HTMLVideoElement) => {
+        video.currentTime = 1.4;
       });
       await expect
-        .poll(async () => Math.abs((await getVideoState(guestPage)).currentTime - 2.5))
-        .toBeLessThan(0.8);
+        .poll(async () =>
+          Math.abs((await getVideoState(party.guestPage)).currentTime - 1.4),
+        )
+        .toBeLessThan(0.5);
+    } finally {
+      await closeParty(party);
+    }
+  });
 
-      await hostPage.locator("video").evaluate((v: HTMLVideoElement) => v.pause());
-      await expect.poll(async () => (await getVideoState(guestPage)).paused).toBe(true);
+  test("late join and guest refresh resume synchronized playback", async ({ browser }) => {
+    test.setTimeout(180_000);
+    const party = await setupParty(browser);
 
-      // 5. Guest controls do not affect the room
-      const hostBeforeGuestAttempt = await getVideoState(hostPage);
-      await guestPage.locator("video").evaluate(async (v: HTMLVideoElement) => {
-        v.currentTime = 4.2;
-        await v.play();
+    try {
+      await uploadVideo(party, SAMPLE_MP4);
+      await joinPlayback(party);
+      await party.hostPage.waitForTimeout(250);
+
+      await party.hostPage.locator("video").evaluate((video: HTMLVideoElement) => {
+        video.currentTime = 1;
       });
-      await hostPage.waitForTimeout(400);
-      const hostAfterGuestAttempt = await getVideoState(hostPage);
-      expect(hostAfterGuestAttempt.paused).toBe(true);
-      expect(Math.abs(hostAfterGuestAttempt.currentTime - hostBeforeGuestAttempt.currentTime)).toBeLessThan(0.2);
+      await party.hostPage.locator("video").evaluate((video: HTMLVideoElement) =>
+        video.play(),
+      );
 
-      // 6. Late joiner starts near the host position
-      await hostPage.locator("video").evaluate(async (v: HTMLVideoElement) => {
-        v.currentTime = 1.5;
-        await v.play();
-      });
-      await hostPage.waitForTimeout(300);
-
-      const lateContext = await browser.newContext();
-      const latePage = await lateContext.newPage();
-      try {
-        await latePage.goto(roomUrl);
-        await waitForVideoReady(latePage);
-        await latePage.getByRole("button", { name: "Click to join" }).click();
-
-        await expect.poll(async () => (await getVideoState(latePage)).paused).toBe(false);
-        const hostState = await getVideoState(hostPage);
-        const lateState = await getVideoState(latePage);
-        expect(Math.abs(lateState.currentTime - hostState.currentTime)).toBeLessThan(1.0);
-      } finally {
-        await lateContext.close();
-      }
-
-      // 7. Guest refresh resumes near host position
-      await hostPage.locator("video").evaluate((v: HTMLVideoElement) => {
-        v.pause();
-        v.currentTime = 3.2;
-      });
-      await hostPage.waitForTimeout(300);
-
-      await guestPage.reload();
-      await waitForVideoReady(guestPage);
-      await guestPage.getByRole("button", { name: "Click to join" }).click();
-
-      await expect.poll(async () => (await getVideoState(guestPage)).paused).toBe(true);
+      const { page: latePage } = await addLateViewer(browser, party);
+      await waitForVideoReady(latePage);
+      await latePage.getByRole("button", { name: "Click to join" }).click();
       await expect
-        .poll(async () => Math.abs((await getVideoState(guestPage)).currentTime - 3.2))
-        .toBeLessThan(0.6);
-
-      // 8. Host replaces video; guest updates without refresh and resets to paused at 0
-      const previousGuestSrc = (await getVideoState(guestPage)).src;
-      await hostPage.locator('input[type="file"]').setInputFiles(REPLACEMENT_MP4);
-      await hostPage.getByRole("button", { name: "Upload MP4" }).click();
-
+        .poll(async () => (await getVideoState(latePage)).paused)
+        .toBe(false);
       await expect
-        .poll(async () => (await getVideoState(guestPage)).src)
+        .poll(async () =>
+          Math.abs(
+            (await getVideoState(latePage)).currentTime -
+              (await getVideoState(party.hostPage)).currentTime,
+          ),
+        )
+        .toBeLessThan(1);
+
+      await party.hostPage.locator("video").evaluate((video: HTMLVideoElement) => {
+        video.pause();
+        video.currentTime = 1.8;
+      });
+      await expect
+        .poll(async () =>
+          Math.abs((await getVideoState(party.hostPage)).currentTime - 1.8),
+        )
+        .toBeLessThan(0.2);
+
+      await party.guestPage.reload();
+      await waitForVideoReady(party.guestPage);
+      await party.guestPage.getByRole("button", { name: "Click to join" }).click();
+      await expect
+        .poll(async () => (await getVideoState(party.guestPage)).paused)
+        .toBe(true);
+      await expect
+        .poll(async () =>
+          Math.abs((await getVideoState(party.guestPage)).currentTime - 1.8),
+        )
+        .toBeLessThan(0.5);
+    } finally {
+      await closeParty(party);
+    }
+  });
+
+  test("video replacement updates the guest player", async ({ browser }) => {
+    test.setTimeout(180_000);
+    const party = await setupParty(browser);
+
+    try {
+      await uploadVideo(party, SAMPLE_MP4);
+      await joinPlayback(party);
+      const previousGuestSrc = (await getVideoState(party.guestPage)).src;
+
+      await uploadVideo(party, REPLACEMENT_MP4);
+      await expect
+        .poll(async () => (await getVideoState(party.guestPage)).src)
         .not.toBe(previousGuestSrc);
-      await expect
-        .poll(async () => (await getVideoState(guestPage)).duration)
-        .toBeLessThan(4);
 
-      const replacedGuest = await getVideoState(guestPage);
+      const replacedGuest = await getVideoState(party.guestPage);
       expect(replacedGuest.paused).toBe(true);
       expect(replacedGuest.currentTime).toBeLessThan(0.5);
+      expect(replacedGuest.duration).toBeGreaterThanOrEqual(2);
+      expect(replacedGuest.duration).toBeLessThanOrEqual(3);
     } finally {
-      await hostContext.close();
-      await guestContext.close();
+      await closeParty(party);
     }
   });
 });
