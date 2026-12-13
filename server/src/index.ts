@@ -13,7 +13,7 @@ let stopCleanup: (() => Promise<void>) | undefined;
 const io = createRoomSocket(config.CLIENT_ORIGIN);
 const storage = createStorageProvider(config);
 const uploads = config.STORAGE_DRIVER === "r2"
-  ? { storage, MAX_UPLOAD_MB: config.MAX_UPLOAD_MB }
+  ? { storage, MAX_UPLOAD_MB: config.MAX_UPLOAD_MB, SIGNED_URL_TTL_SECONDS: config.SIGNED_URL_TTL_SECONDS }
   : config;
 const server = createServer(createApp(config.CLIENT_ORIGIN, uploads, io, {
   roomLimits: config, isDraining: () => draining,

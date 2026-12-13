@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { CreateRoomResponse, RoomDTO } from "@shared/types";
-import { Room } from "../models/Room";
+import { Room, roomHasVideo } from "../models/Room";
 import { defaultRoomLimits } from "../configSchema";
 
 export class RoomNotFoundError extends Error {
@@ -45,7 +45,7 @@ export async function getRoom(roomId: string): Promise<RoomDTO> {
 
   return {
     roomId: room.roomId,
-    hasVideo: Boolean(room.videoKey || room.videoPath),
+    hasVideo: roomHasVideo(room),
     videoMimeType: room.videoMimeType ?? null,
     playback: room.playback ?? {
       isPlaying: false,

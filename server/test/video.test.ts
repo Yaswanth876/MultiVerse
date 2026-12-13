@@ -7,7 +7,9 @@ import { test } from "node:test";
 import mongoose from "mongoose";
 import { MongoMemoryServer } from "mongodb-memory-server-core";
 import { createApp } from "../src/app";
+import { Room } from "../src/models/Room";
 import { createRoom } from "../src/services/rooms";
+import type { StorageProvider } from "../src/storage/StorageProvider";
 
 test("host uploads, file replacement and streaming", async (t) => {
   const directory = await mkdtemp(join(tmpdir(), "watch-upload-"));
@@ -64,4 +66,66 @@ test("host uploads, file replacement and streaming", async (t) => {
   const invalid = await fetch(video, { headers: { Range: "bytes=64-" } });
   assert.equal(invalid.status, 416);
   assert.equal(invalid.headers.get("content-range"), "bytes */64");
+});
+
+test("r2 playback redirects to signed URL with no-store and returns 404 when videoKey is null", async (t) => {
+  const database = await MongoMemoryServer.create();
+  t.after(async () => {
+    await mongoose.disconnect();
+    await database.stop();
+  });
+  await mongoose.connect(database.getUri());
+
+  const calls: Array<{ key: string; ttlSeconds: number }> = [];
+  const signedUrl = "https://example-account.r2.cloudflarestorage.com/watch-test/rooms/demo/clip.mp4?X-Amz-Signature=abc";
+  const storage: StorageProvider = {
+    createMultipartUpload: async () => { throw new Error("not used"); },
+    getUploadPartUrl: async () => { throw new Error("not used"); },
+    completeMultipartUpload: async () => { throw new Error("not used"); },
+    abortMultipartUpload: async () => { throw new Error("not used"); },
+    getPlaybackUrl: async (key, ttlSeconds) => {
+      calls.push({ key, ttlSeconds });
+      return signedUrl;
+    },
+    headObject: async () => { throw new Error("not used"); },
+    readRange: async () => { throw new Error("not used"); },
+    deleteObject: async () => { throw new Error("not used"); },
+  };
+
+  const origin = "https://watch.example";
+  const server = createApp([origin], { storage, MAX_UPLOAD_MB: 100, SIGNED_URL_TTL_SECONDS: 21_600 })
+    .listen(0, "127.0.0.1");
+  t.after(() => { server.close(); });
+  await once(server, "listening");
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+
+  const emptyRoom = await createRoom(origin);
+  const base = `http://127.0.0.1:${address.port}/api/rooms`;
+  const missing = await fetch(`${base}/${emptyRoom.roomId}/video`, { redirect: "manual" });
+  assert.equal(missing.status, 404);
+  assert.equal(calls.length, 0);
+
+  const r2Room = await createRoom(origin);
+  const key = `rooms/${r2Room.roomId}/clip.mp4`;
+  await Room.updateOne({ roomId: r2Room.roomId }, { $set: { videoKey: key, videoSize: 1024, videoPath: null } });
+
+  const roomInfo = await fetch(`${base}/${r2Room.roomId}`);
+  assert.equal(roomInfo.status, 200);
+  assert.equal((await roomInfo.json()).hasVideo, true);
+
+  const getRes = await fetch(`${base}/${r2Room.roomId}/video`, { redirect: "manual" });
+  assert.equal(getRes.status, 302);
+  assert.equal(getRes.headers.get("location"), signedUrl);
+  assert.equal(getRes.headers.get("cache-control"), "no-store");
+
+  const headRes = await fetch(`${base}/${r2Room.roomId}/video`, { method: "HEAD", redirect: "manual" });
+  assert.equal(headRes.status, 302);
+  assert.equal(headRes.headers.get("location"), signedUrl);
+  assert.equal(headRes.headers.get("cache-control"), "no-store");
+
+  assert.deepEqual(calls, [
+    { key, ttlSeconds: 21_600 },
+    { key, ttlSeconds: 21_600 },
+  ]);
 });

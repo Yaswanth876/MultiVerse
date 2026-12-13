@@ -4,7 +4,7 @@ import { joinRoomSchema } from "@shared/events";
 import { createRoom, getRoom, type RoomLimits } from "../services/rooms";
 import { videoUpload, type UploadConfig } from "../middleware/upload";
 import { requireHost, saveVideo } from "../services/upload";
-import { streamVideo } from "../services/video";
+import { streamVideo, type R2Playback } from "../services/video";
 import type { RoomServer } from "../sockets/roomSocket";
 
 const createBody = z.strictObject({
@@ -12,7 +12,11 @@ const createBody = z.strictObject({
 }).default({});
 
 export function roomRoutes(
-  origin: string, uploads: UploadConfig | undefined, io?: RoomServer, limits?: RoomLimits,
+  origin: string,
+  uploads: UploadConfig | undefined,
+  io?: RoomServer,
+  limits?: RoomLimits,
+  playback?: R2Playback,
 ): Router {
   const router = Router();
 
@@ -36,7 +40,7 @@ export function roomRoutes(
   }
 
   router.get("/:roomId/video", async (req, res) => {
-    await streamVideo(req.params.roomId, req.get("range"), res);
+    await streamVideo(req.params.roomId, req.get("range"), res, playback);
   });
 
   return router;

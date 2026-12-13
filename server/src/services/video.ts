@@ -2,9 +2,16 @@ import { createReadStream } from "node:fs";
 import { open, type FileHandle } from "node:fs/promises";
 import { pipeline } from "node:stream/promises";
 import type { Response } from "express";
-import { Room } from "../models/Room";
+import { logger } from "../logger";
+import { Room, roomHasVideo } from "../models/Room";
+import type { StorageProvider } from "../storage/StorageProvider";
 import { parseRange } from "./range";
 import { RoomNotFoundError } from "./rooms";
+
+export interface R2Playback {
+  storage: StorageProvider;
+  signedUrlTtlSeconds: number;
+}
 
 export class VideoNotFoundError extends Error {
   constructor() {
@@ -12,12 +19,9 @@ export class VideoNotFoundError extends Error {
   }
 }
 
-async function openVideo(roomId: string): Promise<FileHandle> {
-  const room = await Room.findOne({ roomId }).select("videoPath").lean();
-  if (!room) throw new RoomNotFoundError();
-  if (!room.videoPath) throw new VideoNotFoundError();
+async function openLocalVideo(videoPath: string): Promise<FileHandle> {
   try {
-    return await open(room.videoPath, "r");
+    return await open(videoPath, "r");
   } catch (error) {
     if (error instanceof Error && "code" in error && error.code === "ENOENT") {
       throw new VideoNotFoundError();
@@ -26,8 +30,30 @@ async function openVideo(roomId: string): Promise<FileHandle> {
   }
 }
 
-export async function streamVideo(roomId: string, header: string | undefined, res: Response): Promise<void> {
-  const file = await openVideo(roomId);
+export async function streamVideo(
+  roomId: string,
+  header: string | undefined,
+  res: Response,
+  playback?: R2Playback,
+): Promise<void> {
+  const room = await Room.findOne({ roomId }).select("videoKey videoPath").lean();
+  if (!room) throw new RoomNotFoundError();
+
+  const driver = playback ? "r2" : "local";
+  const hasKey = Boolean(room.videoKey);
+  logger.info({ roomId, driver, hasKey }, "Video playback requested");
+
+  if (!roomHasVideo(room)) throw new VideoNotFoundError();
+
+  if (playback) {
+    if (!room.videoKey) throw new VideoNotFoundError();
+    const url = await playback.storage.getPlaybackUrl(room.videoKey, playback.signedUrlTtlSeconds);
+    res.set("Cache-Control", "no-store").redirect(302, url);
+    return;
+  }
+
+  if (!room.videoPath) throw new VideoNotFoundError();
+  const file = await openLocalVideo(room.videoPath);
   try {
     const { size } = await file.stat();
     const range = header === undefined ? null : parseRange(header, size);

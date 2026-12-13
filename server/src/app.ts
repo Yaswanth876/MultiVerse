@@ -48,7 +48,7 @@ const handleError: ErrorRequestHandler = (error: unknown, _req, res, _next) => {
   }
 };
 
-type DirectUploads = { storage: StorageProvider; MAX_UPLOAD_MB: number };
+type DirectUploads = { storage: StorageProvider; MAX_UPLOAD_MB: number; SIGNED_URL_TTL_SECONDS?: number };
 
 interface AppOptions {
   roomLimits?: RoomLimits;
@@ -89,7 +89,11 @@ export function createApp(
     app.use("/api/rooms", uploadRoutes(service));
   }
   app.use(express.json());
-  app.use("/api/rooms", roomRoutes(origins[0], "storage" in uploads ? undefined : uploads, io, options.roomLimits));
+  const isDirect = "storage" in uploads;
+  const playback = isDirect
+    ? { storage: uploads.storage, signedUrlTtlSeconds: uploads.SIGNED_URL_TTL_SECONDS ?? 21_600 }
+    : undefined;
+  app.use("/api/rooms", roomRoutes(origins[0], isDirect ? undefined : uploads, io, options.roomLimits, playback));
   app.use((_req, res) => { res.status(404).json({ error: "Not found" }); });
   app.use(handleError);
   return app;

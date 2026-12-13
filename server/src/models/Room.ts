@@ -33,6 +33,10 @@ roomSchema.index({ hostId: 1, createdAt: 1 });
 export type RoomDoc = InferSchemaType<typeof roomSchema>;
 export const Room = model("Room", roomSchema);
 
+export function roomHasVideo(room: { videoKey?: string | null; videoPath?: string | null }): boolean {
+  return Boolean(room.videoKey || room.videoPath);
+}
+
 export async function prepareRoomCleanup(): Promise<void> {
   await Room.init();
   const indexes = await Room.collection.listIndexes().toArray();
