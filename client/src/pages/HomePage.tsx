@@ -1,11 +1,14 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import type { CreateRoomResponse } from "@shared/types";
+import { NicknameModal } from "../components/NicknameModal";
 import { createRoom } from "../lib/api";
 import { getClientId } from "../lib/clientId";
+import { getStoredNickname, saveNickname } from "../lib/nickname";
 
 export function HomePage() {
   const navigate = useNavigate();
+  const [nickname, setNickname] = useState<string | null>(() => getStoredNickname());
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [createdRoom, setCreatedRoom] = useState<CreateRoomResponse | null>(null);
@@ -38,6 +41,12 @@ export function HomePage() {
 
   return (
     <main className="grid min-h-dvh place-items-center bg-stone-950 px-6 py-12 text-stone-100">
+      {!nickname && (
+        <NicknameModal
+          initialValue=""
+          onSave={(name) => setNickname(saveNickname(name))}
+        />
+      )}
       <div className="w-full max-w-lg rounded-2xl border border-stone-800 bg-stone-900/70 p-8 shadow-2xl">
         <p className="text-xs font-semibold uppercase tracking-[0.2em] text-amber-300/90">
           Watch Party

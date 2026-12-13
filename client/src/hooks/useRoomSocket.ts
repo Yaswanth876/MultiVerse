@@ -7,6 +7,8 @@ import type {
   PlayerTimePayload,
   RoomStatePayload,
   ServerToClientEvents,
+  Viewer,
+  ViewersPayload,
 } from "@shared/events";
 import { shouldCorrectDrift } from "@shared/types";
 
@@ -19,6 +21,7 @@ type RoomSocket = Socket<ServerToClientEvents, ClientToServerEvents>;
 export interface UseRoomSocketOptions {
   roomId: string;
   clientId: string;
+  nickname: string | null;
   videoRef: RefObject<HTMLVideoElement | null>;
   hasJoined: boolean;
 }
@@ -28,6 +31,9 @@ export interface UseRoomSocketResult {
   reconnecting: boolean;
   isHost: boolean;
   viewerCount: number;
+  viewers: readonly Viewer[];
+  partyEnded: boolean;
+  endingParty: boolean;
   roomError: ErrorPayload | null;
   roomState: RoomStatePayload | null;
   videoVersion: number;
@@ -36,11 +42,15 @@ export interface UseRoomSocketResult {
   emitPause: (currentTime: number) => void;
   emitSeek: (currentTime: number) => void;
   syncVideoToState: (state: RoomStatePayload) => void;
+  updateNickname: (nickname: string) => void;
+  leaveRoom: () => void;
+  endParty: () => void;
 }
 
 export function useRoomSocket({
   roomId,
   clientId,
+  nickname,
   videoRef,
   hasJoined,
 }: UseRoomSocketOptions): UseRoomSocketResult {
@@ -49,6 +59,8 @@ export function useRoomSocket({
   const remoteResetTimerRef = useRef<number | null>(null);
   const hasJoinedRef = useRef<boolean>(hasJoined);
   const hasConnectedRef = useRef<boolean>(false);
+  const partyEndedRef = useRef<boolean>(false);
+  const nicknameRef = useRef<string | null>(nickname);
   const isHostRef = useRef<boolean>(false);
   const isPlayingRef = useRef<boolean>(false);
 
@@ -56,11 +68,15 @@ export function useRoomSocket({
   const [reconnecting, setReconnecting] = useState(false);
   const [isHost, setIsHost] = useState(false);
   const [viewerCount, setViewerCount] = useState(0);
+  const [viewers, setViewers] = useState<Viewer[]>([]);
+  const [partyEnded, setPartyEnded] = useState(false);
+  const [endingParty, setEndingParty] = useState(false);
   const [roomError, setRoomError] = useState<ErrorPayload | null>(null);
   const [roomState, setRoomState] = useState<RoomStatePayload | null>(null);
   const [videoVersion, setVideoVersion] = useState(0);
 
   hasJoinedRef.current = hasJoined;
+  nicknameRef.current = nickname;
   isHostRef.current = isHost;
   isPlayingRef.current = Boolean(roomState?.isPlaying);
 
@@ -107,7 +123,11 @@ export function useRoomSocket({
     [applyRemotePlayback],
   );
 
+  const hasNickname = Boolean(nickname);
+
   useEffect(() => {
+    if (!hasNickname || partyEndedRef.current) return;
+
     const socket: RoomSocket = io(SOCKET_URL, {
       autoConnect: true,
     });
@@ -118,12 +138,16 @@ export function useRoomSocket({
       setConnected(true);
       setReconnecting(false);
       setRoomError(null);
-      socket.emit("join-room", { roomId, clientId });
+      socket.emit("join-room", {
+        roomId,
+        clientId,
+        ...(nicknameRef.current ? { nickname: nicknameRef.current } : {}),
+      });
     };
 
     const handleDisconnect = (): void => {
       setConnected(false);
-      if (hasConnectedRef.current) {
+      if (hasConnectedRef.current && !partyEndedRef.current) {
         setReconnecting(true);
       }
     };
@@ -196,7 +220,33 @@ export function useRoomSocket({
       setViewerCount(payload.count);
     };
 
+    const handleViewers = (payload: ViewersPayload): void => {
+      setViewers(payload.viewers);
+      setViewerCount(payload.viewers.length);
+    };
+
+    const handlePartyEnded = (): void => {
+      partyEndedRef.current = true;
+      hasConnectedRef.current = false;
+      setPartyEnded(true);
+      setEndingParty(false);
+      setConnected(false);
+      setReconnecting(false);
+
+      const video = videoRef.current;
+      if (video) {
+        markRemoteUpdate();
+        video.pause();
+        video.removeAttribute("src");
+        video.load();
+      }
+
+      socket.io.opts.reconnection = false;
+      socket.disconnect();
+    };
+
     const handleRoomError = (payload: ErrorPayload): void => {
+      setEndingParty(false);
       setRoomError(payload);
     };
 
@@ -209,6 +259,8 @@ export function useRoomSocket({
     socket.on("player-seek", handlePlayerSeek);
     socket.on("player-sync", handlePlayerSync);
     socket.on("viewer-count", handleViewerCount);
+    socket.on("viewers", handleViewers);
+    socket.on("party-ended", handlePartyEnded);
     socket.on("room-error", handleRoomError);
 
     return () => {
@@ -225,12 +277,14 @@ export function useRoomSocket({
       socket.off("player-seek", handlePlayerSeek);
       socket.off("player-sync", handlePlayerSync);
       socket.off("viewer-count", handleViewerCount);
+      socket.off("viewers", handleViewers);
+      socket.off("party-ended", handlePartyEnded);
       socket.off("room-error", handleRoomError);
       hasConnectedRef.current = false;
       socket.disconnect();
       socketRef.current = null;
     };
-  }, [roomId, clientId, applyRemotePlayback, syncVideoToState]);
+  }, [roomId, clientId, hasNickname, applyRemotePlayback, markRemoteUpdate, syncVideoToState, videoRef]);
 
   useEffect(() => {
     if (!connected || !isHost || !roomState?.isPlaying) return;
@@ -277,11 +331,42 @@ export function useRoomSocket({
     [isHost],
   );
 
+  const updateNickname = useCallback((nextNickname: string): void => {
+    nicknameRef.current = nextNickname;
+    socketRef.current?.emit("update-nickname", { nickname: nextNickname });
+  }, []);
+
+  const leaveRoom = useCallback((): void => {
+    hasConnectedRef.current = false;
+    const socket = socketRef.current;
+    if (socket) {
+      socket.io.opts.reconnection = false;
+      socket.disconnect();
+      socketRef.current = null;
+    }
+    setConnected(false);
+    setReconnecting(false);
+    setIsHost(false);
+    setViewerCount(0);
+    setViewers([]);
+    setRoomError(null);
+    setRoomState(null);
+  }, []);
+
+  const endParty = useCallback((): void => {
+    if (!isHost || endingParty) return;
+    setEndingParty(true);
+    socketRef.current?.emit("end-party");
+  }, [isHost, endingParty]);
+
   return {
     connected,
     reconnecting,
     isHost,
     viewerCount,
+    viewers,
+    partyEnded,
+    endingParty,
     roomError,
     roomState,
     videoVersion,
@@ -290,5 +375,8 @@ export function useRoomSocket({
     emitPause,
     emitSeek,
     syncVideoToState,
+    updateNickname,
+    leaveRoom,
+    endParty,
   };
 }
