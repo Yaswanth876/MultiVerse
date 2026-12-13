@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, stat } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -9,13 +9,15 @@ import mongoose from "mongoose";
 import { MongoMemoryServer } from "mongodb-memory-server-core";
 import { io, type Socket } from "socket.io-client";
 import type {
-  ClientToServerEvents, RoomStatePayload, ServerToClientEvents, VideoUpdatedPayload,
+  ClientToServerEvents, RoomStatePayload, ServerToClientEvents, VideoUpdatedPayload, ViewersPayload,
 } from "@shared/events";
 import { computeCurrentTime } from "@shared/types";
+import { Room } from "../src/models/Room";
 import { createApp } from "../src/app";
 import { createRoom, getRoom } from "../src/services/rooms";
 import { createRoomSocket } from "../src/sockets/roomSocket";
 import { PlaybackThrottle } from "../src/services/playbackThrottle";
+import { LocalStorageProvider } from "../src/storage/LocalStorageProvider";
 import { logger } from "../src/logger";
 
 type Client = Socket<ServerToClientEvents, ClientToServerEvents>;
@@ -25,7 +27,7 @@ async function startRoom(t: TestContext) {
   const directory = await mkdtemp(join(tmpdir(), "watch-socket-"));
   const origin = "https://watch.example";
   const origins = [origin, "https://other.example"];
-  const sockets = createRoomSocket(origins);
+  const sockets = createRoomSocket(origins, { STORAGE_DRIVER: "local", UPLOAD_DIR: directory }, new LocalStorageProvider(directory));
   const server = createServer(createApp(origins, { UPLOAD_DIR: directory, MAX_UPLOAD_MB: 1 }, sockets));
   sockets.attach(server);
   const clients: Client[] = [];
@@ -44,11 +46,25 @@ async function startRoom(t: TestContext) {
   const url = `http://127.0.0.1:${address.port}`;
   const { roomId, hostId } = await createRoom(origin);
 
+  const privateIds = new Set([hostId]);
+  const received: unknown[][] = [];
+  t.after(() => {
+    const raw = JSON.stringify(received);
+    assert.doesNotMatch(raw, /hostId|clientId|socketId/i);
+    for (const id of privateIds) assert.equal(raw.includes(id), false, "private ID leaked");
+  });
+
   function connect(clientOrigin?: string): Client {
     const client: Client = io(url, {
       transports: ["websocket"], reconnection: false,
       extraHeaders: clientOrigin ? { Origin: clientOrigin } : undefined,
     });
+    client.on("connect", () => { if (client.id) privateIds.add(client.id); });
+    client.onAnyOutgoing((event, payload: unknown) => {
+      if (event === "join-room" && payload && typeof payload === "object" &&
+        "clientId" in payload && typeof payload.clientId === "string") privateIds.add(payload.clientId);
+    });
+    client.onAny((_event, ...payload: unknown[]) => received.push(payload));
     clients.push(client);
     return client;
   }
@@ -87,18 +103,23 @@ test("playback events share one socket budget and excess controls are dropped be
     return result;
   }
   await join(host, hostId);
+  const ready = nextViewers(guest);
   await join(guest, crypto.randomUUID());
+  await ready;
   const events: number[] = [];
   guest.on("player-sync", event => events.push(event.currentTime));
   guest.on("player-seek", event => events.push(event.currentTime));
   for (let i = 1; i < 10; i++) host.emit("player-sync", { currentTime: i });
   host.emit("player-seek", { currentTime: 10 });
+  host.emit("update-nickname", { nickname: "Over budget" });
   host.emit("player-play", { currentTime: 11 });
   host.emit("player-pause", { currentTime: 12 });
   host.emit("player-seek", { currentTime: 13 });
   host.emit("player-sync", { currentTime: 14 });
   // A subsequent join reads the stored state after all prior accepted events.
+  const nextList = nextViewers(guest);
   const state = await join(host, hostId);
+  assert.notEqual((await nextList).viewers[0].nickname, "Over budget");
   assert.equal(state.currentTime, 10);
   assert.equal(state.isPlaying, false);
   assert.equal(warning.mock.callCount(), 1);
@@ -259,4 +280,90 @@ test("host uploads and replacements notify the connected guest and reset both pl
   const { playback } = await getRoom(roomId);
   assert.equal(playback.isPlaying, false);
   assert.equal(playback.currentTime, 0);
+  const videoPath = (await Room.findOne({ roomId }).lean())?.videoPath;
+  assert.ok(videoPath);
+  assert.ok((await stat(videoPath)).isFile());
+  const ended = new Promise<void>(resolve => guest.once("disconnect", () => resolve()));
+  host.emit("end-party");
+  await ended;
+  await assert.rejects(stat(videoPath), { code: "ENOENT" });
+});
+
+function nextViewers(client: Client): Promise<ViewersPayload> {
+  return new Promise(resolve => client.once("viewers", resolve));
+}
+
+test("viewers are unique, private, role-checked and updated across the room", { timeout: 30000 }, async t => {
+  const { roomId, hostId, connect } = await startRoom(t);
+  const host = connect();
+  const guest = connect();
+  const guestId = crypto.randomUUID();
+  const first = nextViewers(host);
+  host.emit("join-room", { roomId, clientId: hostId, nickname: " Sam " });
+  const [original] = (await first).viewers;
+  const joined = Promise.all([nextViewers(host), nextViewers(guest)]);
+  const spoof = { roomId, clientId: guestId, nickname: "Sam", isHost: true };
+  guest.emit("join-room", spoof);
+  const [list, other] = await joined;
+  assert.deepEqual(other, list);
+  const [a, b] = list.viewers;
+  for (const viewer of [a, b]) assert.match(viewer.viewerId, /^[a-f0-9-]{36}$/);
+  assert.notEqual(a.viewerId, b.viewerId);
+  assert.deepEqual(original, a);
+  assert.deepEqual(list, { viewers: [
+    { viewerId: a.viewerId, nickname: "Sam", isHost: true },
+    { viewerId: b.viewerId, nickname: "Sam (2)", isHost: false },
+  ] });
+
+  await Room.updateOne({ roomId }, { hostId: guestId });
+  const renamed = Promise.all([nextViewers(host), nextViewers(guest)]);
+  guest.emit("update-nickname", { nickname: "  Pat   Lee " });
+  const [updated, copy] = await renamed;
+  assert.deepEqual(copy, updated);
+  assert.deepEqual(updated.viewers, [
+    { ...a, isHost: false }, { ...b, isHost: true, nickname: "Pat Lee" },
+  ]);
+  const duplicate = nextViewers(host);
+  guest.emit("update-nickname", { nickname: "Sam" });
+  assert.equal((await duplicate).viewers[1].nickname, "Sam (2)");
+  const left = nextViewers(host);
+  guest.disconnect();
+  assert.deepEqual((await left).viewers, [{ ...a, isHost: false }]);
+});
+
+test("only host can end a party, both clients receive notice and the room cannot reopen", {
+  timeout: 30000,
+}, async t => {
+  const { roomId, hostId, connect, url } = await startRoom(t);
+  const host = connect();
+  const guest = connect();
+  for (const [client, clientId] of [[host, hostId], [guest, crypto.randomUUID()]] as const) {
+    const joined = nextViewers(client);
+    client.emit("join-room", { roomId, clientId });
+    assert.match((await joined).viewers[0].nickname, /^Guest [0-9]{4}$/);
+  }
+  for (const args of [["update-nickname", { nickname: 42 }], ["end-party", {}]] as const) {
+    const invalid = new Promise<string>(resolve => host.once("room-error", e => resolve(e.code)));
+    Reflect.apply(host.emit, host, args);
+    assert.equal(await invalid, "INVALID_PAYLOAD");
+  }
+  const denied = new Promise<string>(resolve => guest.once("room-error", e => resolve(e.code)));
+  guest.emit("end-party");
+  assert.equal(await denied, "NOT_HOST");
+  const endpoint = url + "/api/rooms/" + roomId;
+  assert.equal((await fetch(endpoint)).status, 200);
+  const finished = [host, guest].map(client => {
+    const notices: unknown[] = [];
+    client.on("party-ended", payload => notices.push(payload));
+    return new Promise<void>(resolve => client.once("disconnect", () => resolve())).then(() => {
+      assert.deepEqual(notices, [{ reason: "host-ended" }]);
+    });
+  });
+  host.emit("end-party");
+  await Promise.all(finished);
+  assert.equal((await fetch(endpoint)).status, 404);
+  const late = connect();
+  const rejected = new Promise<string>(resolve => late.once("room-error", e => resolve(e.code)));
+  late.emit("join-room", { roomId, clientId: hostId });
+  assert.equal(await rejected, "ROOM_NOT_FOUND");
 });

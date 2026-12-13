@@ -10,8 +10,8 @@ import { logger } from "./logger";
 
 let draining = false;
 let stopCleanup: (() => Promise<void>) | undefined;
-const io = createRoomSocket(config.CLIENT_ORIGIN);
 const storage = createStorageProvider(config);
+const io = createRoomSocket(config.CLIENT_ORIGIN, config, storage);
 const uploads = config.STORAGE_DRIVER === "r2"
   ? { storage, MAX_UPLOAD_MB: config.MAX_UPLOAD_MB, SIGNED_URL_TTL_SECONDS: config.SIGNED_URL_TTL_SECONDS }
   : config;
@@ -31,6 +31,7 @@ async function shutdown(): Promise<void> {
   deadline.unref();
   // Socket.io closes its attached HTTP server and waits for active requests.
   const results = await Promise.allSettled([stopCleanup?.(), io.close()]);
+  await io.party.shutdown();
   if (results.some(result => result.status === "rejected")) {
     logger.error("Could not drain all server operations");
     process.exitCode = 1;

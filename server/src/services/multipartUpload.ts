@@ -52,15 +52,22 @@ function hasFileTypeBox(header: Buffer, size: number): boolean {
 }
 
 // Cleanup and host requests must not finalize the same upload concurrently.
-const finishing = new Set<string>();
+const finishing = new Map<string, Promise<void>>();
 
-export async function withUploadLock(roomId: string, action: () => Promise<void>): Promise<void> {
-  if (finishing.has(roomId)) throw new UploadConflictError();
-  finishing.add(roomId);
+export async function withUploadLock(
+  roomId: string, action: () => Promise<void>, conflict: "reject" | "wait" = "reject",
+): Promise<void> {
+  const previous = finishing.get(roomId);
+  if (previous && conflict === "reject") throw new UploadConflictError();
+
+  // Reserve the next turn immediately so new uploads cannot overtake a host ending the party.
+  const operation = (previous ?? Promise.resolve()).then(action);
+  const released = operation.catch(() => {});
+  finishing.set(roomId, released);
   try {
-    await action();
+    await operation;
   } finally {
-    finishing.delete(roomId);
+    if (finishing.get(roomId) === released) finishing.delete(roomId);
   }
 }
 
