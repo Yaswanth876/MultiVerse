@@ -36,6 +36,7 @@ export class R2StorageProvider implements StorageProvider {
     this.client = new S3Client({
       endpoint: `https://${settings.R2_ACCOUNT_ID}.r2.cloudflarestorage.com`,
       region: "auto",
+      forcePathStyle: true,
       credentials: {
         accessKeyId: settings.R2_ACCESS_KEY_ID,
         secretAccessKey: settings.R2_SECRET_ACCESS_KEY,

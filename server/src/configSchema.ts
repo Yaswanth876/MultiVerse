@@ -6,6 +6,7 @@ const positiveInteger = required.regex(/^\d+$/, "Expected a positive integer")
   .pipe(z.coerce.number<string>().int().positive());
 
 function isMongoUri(value: string): boolean {
+  if (!/^mongodb(?:\+srv)?:\/\//i.test(value)) return false;
   try {
     // The driver parses credentials, seed lists and SRV options without connecting.
     new mongoose.mongo.MongoClient(value);

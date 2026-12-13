@@ -53,8 +53,17 @@ server.on("error", () => {
   void shutdown();
 });
 
+function mongoConnectOptions(uri: string): mongoose.ConnectOptions {
+  const options: mongoose.ConnectOptions = { serverSelectionTimeoutMS: 10_000 };
+  const match = /^mongodb(?:\+srv)?:\/\/[^/]+(?:\/([^?]*))?/i.exec(uri);
+  if (!match?.[1]) {
+    options.dbName = "video_stream_mvp";
+  }
+  return options;
+}
+
 try {
-  await mongoose.connect(config.MONGO_URI);
+  await mongoose.connect(config.MONGO_URI, mongoConnectOptions(config.MONGO_URI));
   logger.info("MongoDB connected");
   await prepareRoomCleanup();
   if (!draining) {

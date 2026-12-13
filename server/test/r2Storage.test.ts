@@ -37,8 +37,8 @@ test("R2 factory signs part and playback URLs locally with independent expiries"
   const playback = new URL(await storage.getPlaybackUrl(key, 60));
   for (const url of [part, playback]) {
     assert.equal(url.protocol, "https:");
-    assert.equal(url.hostname, "watch-test.example-account.r2.cloudflarestorage.com");
-    assert.equal(decodeURIComponent(url.pathname), `/${key}`);
+    assert.equal(url.hostname, "example-account.r2.cloudflarestorage.com");
+    assert.equal(decodeURIComponent(url.pathname), `/${settings.R2_BUCKET}/${key}`);
     assert.match(url.searchParams.get("X-Amz-Credential") ?? "", /\/auto\/s3\/aws4_request$/);
     assert.ok(url.searchParams.has("X-Amz-Signature"));
     assert.ok(!url.href.includes(settings.R2_SECRET_ACCESS_KEY));

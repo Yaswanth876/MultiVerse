@@ -1,0 +1,23 @@
+[
+  {
+    "AllowedOrigins": [
+      "http://localhost:5173",
+      "https://your-frontend.onrender.com"
+    ],
+    "AllowedMethods": [
+      "GET",
+      "HEAD",
+      "PUT"
+    ],
+    "AllowedHeaders": [
+      "*"
+    ],
+    "ExposeHeaders": [
+      "ETag",
+      "Content-Range",
+      "Accept-Ranges",
+      "Content-Length"
+    ],
+    "MaxAgeSeconds": 3600
+  }
+]
