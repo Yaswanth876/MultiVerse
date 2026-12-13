@@ -75,7 +75,7 @@ npm run build -w server
 npm run test:production -w server
 ```
 
-The smoke test starts the compiled server with `NODE_ENV=production`, temporary MongoDB, and an isolated uploads folder. It checks `/health` and `/ready`, creates a room, and joins as host over WebSocket.
+The smoke test starts the bundled server (`server/dist/index.js`, built with `esbuild` as a single Node ESM file with external npm packages) with `NODE_ENV=production`, temporary MongoDB, and an isolated uploads folder. It checks `/health` and `/ready`, creates a room, and joins as host over WebSocket.
 
 ---
 
